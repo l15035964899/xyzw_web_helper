@@ -40,16 +40,16 @@ export function getNightmareSequenceGroups(state) {
   const snapshots = Array.isArray(state?.teamSnapshots)
     ? state.teamSnapshots
     : [];
+  const terminal = new Set(["completed", "skipped"]);
   return {
     crossWeek: snapshots.filter(
       (team) =>
-        team.crossWeek &&
-        state.teams?.[String(team.id)]?.status !== "completed",
+        team.crossWeek && !terminal.has(state.teams?.[String(team.id)]?.status),
     ),
     sequential: snapshots.filter(
       (team) =>
         !team.crossWeek &&
-        state.teams?.[String(team.id)]?.status !== "completed",
+        !terminal.has(state.teams?.[String(team.id)]?.status),
     ),
   };
 }

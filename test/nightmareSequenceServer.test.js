@@ -6,6 +6,10 @@ const server = await readFile(
   new URL("../render-backend/server.js", import.meta.url),
   "utf8",
 );
+const runner = await readFile(
+  new URL("../render-backend/lib/nightmareRunner.js", import.meta.url),
+  "utf8",
+);
 
 test("nightmare scheduled tasks gate every other cron and retain one catch-up", () => {
   assert.match(server, /nightmareSequenceGate\.wait\(task\.id/);
@@ -28,8 +32,20 @@ test("automatic nightmare sequence is fixed to Sunday 23:50 and starts cross-wee
   assert.match(server, /restoreFormationsOnComplete: false/);
 });
 
-test("uncertain cleanup keeps the global gate until manual cleanup succeeds", () => {
+test("nightmare failures release the global gate for unattended scheduling", () => {
   assert.match(server, /phase: "blocked-cleanup"/);
   assert.match(server, /releaseBlockedNightmareGateAfterCleanup/);
-  assert.match(server, /holdNightmareGate/);
+  assert.match(server, /nightmareGateLease\?\.release\(\)/);
+  assert.doesNotMatch(server, /nightmareGateLease\?\.hold\(\)/);
+  assert.match(server, /该状态不再占用全局闸门/);
+});
+
+test("later sequence teams retry pillow preparation ten times then skip", () => {
+  assert.match(server, /NIGHTMARE_PREPARATION_ATTEMPTS : 1/);
+  assert.match(server, /status: "skipped"/);
+  assert.match(server, /已跳过并继续后续队伍/);
+  assert.match(runner, /NIGHTMARE_PREPARATION_ATTEMPTS = 10/);
+  assert.match(runner, /NIGHTMARE_PREPARATION_RETRY_DELAY_MS = 10_000/);
+  assert.match(runner, /await this\.dismissChallenge\(team\)/);
+  assert.match(runner, /reconnectAllAfterPreparationFailure/);
 });

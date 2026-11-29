@@ -8,6 +8,8 @@ import {
   getNextMondayMidnight,
   getWaitUntilDelay,
   isRoomLayerCleared,
+  NIGHTMARE_PREPARATION_ATTEMPTS,
+  NIGHTMARE_PREPARATION_RETRY_DELAY_MS,
   NightmareRunner,
   runCharmPurchaseForClient,
   shouldPauseForCrossWeek,
@@ -452,6 +454,125 @@ test("cross-account challenge stops after three full challenge attempts", async 
   assert.equal(attempts, 3);
   assert.equal(opened, 3);
   assert.equal(dismissed, 3);
+});
+
+test("team preparation retries pillow shortage up to ten total attempts", async () => {
+  let attempts = 0;
+  let cleanups = 0;
+  let reconnects = 0;
+  const runner = new NightmareRunner({
+    clients: new Map(),
+    tokens: new Map(),
+    log: () => {},
+    sleep: async () => {},
+  });
+  runner.prepareMembers = async () => {
+    attempts += 1;
+    if (attempts < NIGHTMARE_PREPARATION_ATTEMPTS) {
+      const error = new Error("[7100110] 美梦枕头不足");
+      error.code = 7100110;
+      throw error;
+    }
+    return { teamId: "match-team-1", activeTokenIds: ["a", "b"] };
+  };
+  runner.dismissChallenge = async () => {
+    cleanups += 1;
+    runner.teamCleanupConfirmed = true;
+  };
+  runner.reconnectAllAfterPreparationFailure = async () => {
+    reconnects += 1;
+  };
+
+  const result = await runner.prepareWithRetry(team(), {
+    maxAttempts: NIGHTMARE_PREPARATION_ATTEMPTS,
+  });
+
+  assert.equal(result.preparationAttempts, NIGHTMARE_PREPARATION_ATTEMPTS);
+  assert.equal(attempts, NIGHTMARE_PREPARATION_ATTEMPTS);
+  assert.equal(cleanups, NIGHTMARE_PREPARATION_ATTEMPTS - 1);
+  assert.equal(reconnects, NIGHTMARE_PREPARATION_ATTEMPTS - 1);
+});
+
+test("exhausted preparation cleans the team and reports skip", async () => {
+  let attempts = 0;
+  let cleanups = 0;
+  const runner = new NightmareRunner({
+    clients: new Map(),
+    tokens: new Map(),
+    log: () => {},
+    sleep: async () => {},
+  });
+  runner.prepareMembers = async () => {
+    attempts += 1;
+    const error = new Error("[7100110] 美梦枕头不足");
+    error.code = 7100110;
+    throw error;
+  };
+  runner.dismissChallenge = async () => {
+    cleanups += 1;
+    runner.teamCleanupConfirmed = true;
+  };
+  runner.reconnectAllAfterPreparationFailure = async () => {};
+
+  await assert.rejects(
+    runner.prepareWithRetry(team(), {
+      maxAttempts: NIGHTMARE_PREPARATION_ATTEMPTS,
+    }),
+    (error) => {
+      assert.equal(error.preparationExhausted, true);
+      assert.equal(error.preparationAttempts, NIGHTMARE_PREPARATION_ATTEMPTS);
+      assert.equal(error.cleanupConfirmed, true);
+      return true;
+    },
+  );
+  assert.equal(attempts, NIGHTMARE_PREPARATION_ATTEMPTS);
+  assert.equal(cleanups, NIGHTMARE_PREPARATION_ATTEMPTS);
+});
+
+test("prepared members are verified instead of trusting failed prepare responses", async () => {
+  const leaderClient = {
+    async sendWithPromise(cmd) {
+      assert.equal(cmd, "matchteam_getteaminfo");
+      return {
+        teamInfo: {
+          fightRoleBase: [
+            { roleId: 101, prepared: 1 },
+            { roleId: 102, prepared: 0 },
+          ],
+        },
+      };
+    },
+  };
+  const runner = new NightmareRunner({
+    clients: new Map([["a", leaderClient]]),
+    tokens: new Map([
+      ["a", { id: "a", name: "队长-101" }],
+      ["b", { id: "b", name: "队员-102" }],
+    ]),
+    log: () => {},
+  });
+  runner.roleIds.set("a", 101);
+  runner.roleIds.set("b", 102);
+  const pillowError = new Error("[7100110] 美梦枕头不足");
+  pillowError.code = 7100110;
+
+  await assert.rejects(
+    runner.verifyTeamPreparation(team(), {
+      teamId: "match-team-1",
+      activeTokenIds: ["a", "b"],
+      preparationErrors: [{ tokenId: "b", error: pillowError }],
+    }),
+    (error) => {
+      assert.equal(error.code, 7100110);
+      assert.equal(error.pillowShortage, true);
+      assert.deepEqual(error.unpreparedTokenIds, ["b"]);
+      return true;
+    },
+  );
+});
+
+test("preparation reconnect delay is capped at ten seconds", () => {
+  assert.equal(NIGHTMARE_PREPARATION_RETRY_DELAY_MS, 10_000);
 });
 
 test("successful challenge is dismissed before preset formations are restored", async () => {

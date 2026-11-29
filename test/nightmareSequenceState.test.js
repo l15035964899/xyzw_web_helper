@@ -90,6 +90,8 @@ test("sequence state partitions parallel cross-week and sequential teams", () =>
   );
   state.teams.a.status = "completed";
   assert.equal(getNightmareSequenceGroups(state).crossWeek.length, 0);
+  state.teams.b.status = "skipped";
+  assert.equal(getNightmareSequenceGroups(state).sequential.length, 0);
 });
 
 test("sequence state updates are serialized and persisted", async () => {

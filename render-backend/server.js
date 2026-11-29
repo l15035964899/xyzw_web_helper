@@ -34,6 +34,7 @@ import { ManualLeaseManager } from "./lib/manualLeaseManager.js";
 import { createNativeTaskDefinitions } from "./lib/nativeBatchTasks.js";
 import {
   getArenaFormationMap,
+  NIGHTMARE_PREPARATION_ATTEMPTS,
   NightmareRunner,
 } from "./lib/nightmareRunner.js";
 import { NightmareSequenceGate } from "./lib/nightmareSequenceGate.js";
@@ -533,6 +534,7 @@ async function runNightmareSequenceTeam({
   const teamId = String(team.id);
   const tracker = stateStore.snapshot().teams[teamId] || {};
   let clients = new Map();
+  let runner = null;
   await stateStore.updateTeam(teamId, {
     status: "running",
     error: null,
@@ -557,7 +559,7 @@ async function runNightmareSequenceTeam({
 
   try {
     const connected = await connect();
-    const runner = new NightmareRunner({
+    runner = new NightmareRunner({
       clients: connected.clients,
       tokens: connected.tokensById,
       arenaFormations,
@@ -596,7 +598,10 @@ async function runNightmareSequenceTeam({
           Boolean(entry.crossWeek),
         );
         const unfinished = crossWeekTeams.filter(
-          (entry) => snapshot.teams[String(entry.id)]?.status !== "completed",
+          (entry) =>
+            !["completed", "skipped"].includes(
+              snapshot.teams[String(entry.id)]?.status,
+            ),
         );
         if (
           unfinished.length > 0 &&
@@ -634,6 +639,8 @@ async function runNightmareSequenceTeam({
         return resumed.clients;
       },
       restoreFormationsOnComplete: false,
+      preparationMaxAttempts:
+        Number(tracker.order) > 0 ? NIGHTMARE_PREPARATION_ATTEMPTS : 1,
     });
     await stateStore.updateTeam(teamId, {
       status: "completed",
@@ -655,6 +662,45 @@ async function runNightmareSequenceTeam({
     );
     return { teamId, ...result };
   } catch (error) {
+    if (error.preparationExhausted) {
+      const cleanupUncertain =
+        Boolean(error.cleanupUncertain) || !runner?.teamCleanupConfirmed;
+      const cleanupUncertainTokenIds = cleanupUncertain
+        ? getNightmareTeamAccountIds(team).map(String)
+        : [];
+      await stateStore.updateTeam(teamId, {
+        status: "skipped",
+        success: false,
+        error: error.message,
+        challengeState: null,
+        resumeAt: null,
+        preparationAttempts:
+          Number(error.preparationAttempts) || NIGHTMARE_PREPARATION_ATTEMPTS,
+        cleanupUncertain,
+        cleanupUncertainTokenIds,
+      });
+      await addTaskRunLog(
+        `十殿序列队伍“${team.name}”准备 ${error.preparationAttempts || NIGHTMARE_PREPARATION_ATTEMPTS} 次仍失败，已跳过并继续后续队伍${
+          cleanupUncertain
+            ? "；队伍解散仍未确认，涉及账号将在阵容恢复时跳过"
+            : ""
+        }：${error.message}`,
+        {
+          type: cleanupUncertain ? "error" : "warning",
+          taskType: "nightmareSequenceTeam",
+          runId,
+          source,
+        },
+      );
+      return {
+        teamId,
+        success: false,
+        skipped: true,
+        preparationAttempts:
+          Number(error.preparationAttempts) || NIGHTMARE_PREPARATION_ATTEMPTS,
+        cleanupUncertain,
+      };
+    }
     const cleanupUncertain = isNightmareCleanupUncertain(error);
     await stateStore.updateTeam(teamId, {
       status: cleanupUncertain ? "blocked" : "aborted",
@@ -682,15 +728,45 @@ async function restoreNightmareSequenceFormations({
   source,
 }) {
   const state = stateStore.snapshot();
+  const uncertainTokenIds = new Set(
+    state.teamSnapshots.flatMap((team) =>
+      state.teams?.[String(team.id)]?.cleanupUncertain
+        ? getNightmareTeamAccountIds(team).map(String)
+        : [],
+    ),
+  );
+  const cleanlyFinishedTokenIds = new Set(
+    state.teamSnapshots.flatMap((team) => {
+      const teamState = state.teams?.[String(team.id)];
+      return teamState?.status === "completed" ||
+        (teamState?.status === "skipped" && !teamState?.cleanupUncertain)
+        ? getNightmareTeamAccountIds(team).map(String)
+        : [];
+    }),
+  );
+  const cleanupUncertainTokenIds = [
+    ...new Set(
+      [...uncertainTokenIds].filter(
+        (tokenId) => !cleanlyFinishedTokenIds.has(tokenId),
+      ),
+    ),
+  ];
+  const unresolved = new Set(cleanupUncertainTokenIds);
   const accountIds = [
     ...new Set(
       state.teamSnapshots.flatMap((team) =>
         getNightmareTeamAccountIds(team).map(String),
       ),
     ),
-  ];
+  ].filter((tokenId) => !unresolved.has(tokenId));
   if (accountIds.length === 0) {
-    return { success: true, restored: [], failed: [], targets: {} };
+    return {
+      success: true,
+      restored: [],
+      failed: [],
+      targets: {},
+      skippedTokenIds: cleanupUncertainTokenIds,
+    };
   }
   const accountSet = new Set(accountIds);
   await tokenRefreshManager.run({ tokenIds: accountIds });
@@ -718,7 +794,10 @@ async function restoreNightmareSequenceFormations({
     },
   });
   try {
-    return await runner.restoreFormations();
+    return {
+      ...(await runner.restoreFormations()),
+      skippedTokenIds: cleanupUncertainTokenIds,
+    };
   } finally {
     disconnectNightmareClients(connected.clients);
   }
@@ -789,7 +868,7 @@ async function runNightmareSequence({
 
   const beforeRestore = stateStore.snapshot();
   const incomplete = Object.values(beforeRestore.teams).filter(
-    (team) => team.status !== "completed",
+    (team) => !["completed", "skipped"].includes(team.status),
   );
   if (incomplete.length > 0) {
     throw new Error(
@@ -825,7 +904,11 @@ async function runNightmareSequence({
   await addTaskRunLog(
     `十殿序列完成：${beforeRestore.teamSnapshots.length} 支队伍，${
       failedTeams.length ? `挑战未成功：${failedTeams.join("、")}；` : ""
-    }阵容恢复 ${restore.restored.length}/${Object.keys(restore.targets || {}).length}`,
+    }阵容恢复 ${restore.restored.length}/${Object.keys(restore.targets || {}).length}${
+      restore.skippedTokenIds?.length
+        ? `，${restore.skippedTokenIds.length} 个解散未确认账号跳过`
+        : ""
+    }`,
     {
       type: success ? "success" : "warning",
       taskType: "taskCompleted",
@@ -955,8 +1038,7 @@ async function executeTask(task, { source = "nas", retryAttempt = 0 } = {}) {
     result = await executeTaskUnlocked(task, runId, { source });
     return true;
   } finally {
-    if (result?.holdNightmareGate) nightmareGateLease?.hold();
-    else nightmareGateLease?.release();
+    nightmareGateLease?.release();
     runningTasks.delete(task.id);
     const failedTokenIds = result?.failedTokenIds || [];
     const deferredTokenIds = result?.deferredTokenIds || [];
@@ -1684,10 +1766,10 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
       const latestState = statePromise
         ? await statePromise.catch(() => null)
         : null;
-      const holdNightmareGate =
+      const persistBlockedCleanup =
         latestState?.phase === "blocked-cleanup" ||
         isNightmareCleanupUncertain(error);
-      if (holdNightmareGate && latestState?.phase !== "blocked-cleanup") {
+      if (persistBlockedCleanup && latestState?.phase !== "blocked-cleanup") {
         await dataStore.saveNightmareRunState?.({
           taskId: task.id,
           teamId: nightmareExecution.teams[0]?.id || null,
@@ -1714,7 +1796,6 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
         hadErrors: true,
         failedTokenIds: [],
         deferredTokenIds: [],
-        holdNightmareGate,
       };
     } finally {
       disconnectNightmareClients(clients);
@@ -1850,7 +1931,17 @@ async function schedulePausedNightmareResumes() {
     const resumable =
       state.phase === "paused-cross-week" ||
       (isSequence && state.phase === "running");
-    if (!blocked && !resumable) continue;
+    if (blocked) {
+      const task = await dataStore.getTask(state.taskId).catch(() => null);
+      addLog(
+        "WARN",
+        "cron",
+        `十殿任务“${task?.name || state.taskId}”保存了未清理状态；为保障无人值守调度，该状态不再占用全局闸门`,
+        { taskId: state.taskId },
+      );
+      continue;
+    }
+    if (!resumable) continue;
     const task = await dataStore.getTask(state.taskId).catch(() => null);
     if (!task) continue;
     try {
@@ -1859,15 +1950,6 @@ async function schedulePausedNightmareResumes() {
       addLog("ERROR", "cron", `恢复十殿调度闸门失败: ${error.message}`, {
         taskId: task.id,
       });
-      continue;
-    }
-    if (blocked) {
-      addLog(
-        "WARN",
-        "cron",
-        `十殿任务“${task.name}”处于收尾异常状态，定时任务继续保持等待`,
-        { taskId: task.id },
-      );
       continue;
     }
     const resumeAt = new Date(state.resumeAt || 0).getTime();

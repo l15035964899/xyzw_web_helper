@@ -11,6 +11,8 @@ const NIGHTMARE_TEAM_CFG_ID = 1;
 const FAST_MIN_WAIT_MS = 5_000;
 const NORMAL_ANIMATION_GRACE_MS = 3_000;
 const CHARM_BUY_COOLDOWN_MS = 2_000;
+export const NIGHTMARE_PREPARATION_ATTEMPTS = 10;
+export const NIGHTMARE_PREPARATION_RETRY_DELAY_MS = 10_000;
 const CHARM_COSTS = Object.freeze({
   1: 10,
   2: 10,
@@ -325,6 +327,13 @@ function noResponse(error) {
 function isConnectionError(error) {
   return /未连接|连接已关闭|连接关闭|请求超时|timeout|websocket|socket/i.test(
     String(error?.message || error),
+  );
+}
+
+export function isNightmarePillowShortage(error) {
+  return (
+    Number(error?.code) === 7100110 ||
+    /7100110|美梦枕头不足/.test(String(error?.message || error || ""))
   );
 }
 
@@ -747,6 +756,7 @@ export class NightmareRunner {
     this.teamId = existing.teamId;
     this.teamCleanupConfirmed = false;
     this.activeTokenIds = [];
+    const preparationErrors = [];
     const teamResponse = await leaderClient.sendWithPromise(
       "matchteam_getteaminfo",
       { teamId: this.teamId },
@@ -785,6 +795,7 @@ export class NightmareRunner {
           8_000,
         )
         .catch((error) => {
+          preparationErrors.push({ tokenId, error });
           this.log(
             `${tokenLabel(this.token(tokenId))}: 队伍准备失败 (${error.message})`,
             "warning",
@@ -792,11 +803,166 @@ export class NightmareRunner {
         });
       await this.sleep(300);
     }
+    await this.verifyTeamPreparation(team, {
+      teamId: this.teamId,
+      activeTokenIds: [...this.activeTokenIds],
+      preparationErrors,
+    });
     this.log(`复用已创建队伍 ${this.teamId}，未再次修改游戏预设阵容`, "info");
     return {
       teamId: this.teamId,
       activeTokenIds: [...this.activeTokenIds],
     };
+  }
+
+  async verifyTeamPreparation(
+    team,
+    { teamId, activeTokenIds, preparationErrors = [] },
+  ) {
+    const leaderId = String(team.leaderTokenId);
+    const leaderClient = this.client(leaderId);
+    if (!leaderClient) throw new Error("队长账号未连接");
+    const response = await leaderClient.sendWithPromise(
+      "matchteam_getteaminfo",
+      { teamId },
+      8_000,
+    );
+    const members = response?.teamInfo?.fightRoleBase || [];
+    const memberMap = new Map(
+      members.map((entry) => [Number(entry.roleId), entry]),
+    );
+    const unpreparedTokenIds = activeTokenIds.filter((tokenId) => {
+      if (String(tokenId) === leaderId) return false;
+      const member = memberMap.get(this.roleId(tokenId));
+      return !member || numberValue(member.prepared) !== 1;
+    });
+    if (unpreparedTokenIds.length === 0) return;
+
+    const failedTokenIds = new Set([
+      ...unpreparedTokenIds.map(String),
+      ...preparationErrors.map(({ tokenId }) => String(tokenId)),
+    ]);
+    const relevantErrors = preparationErrors.filter(({ tokenId }) =>
+      failedTokenIds.has(String(tokenId)),
+    );
+    const pillowShortage = relevantErrors.some(({ error }) =>
+      isNightmarePillowShortage(error),
+    );
+    const error = new Error(
+      `队伍准备未完成：${unpreparedTokenIds.length} 人未准备${
+        pillowShortage ? "（美梦枕头不足）" : ""
+      }`,
+    );
+    error.code = pillowShortage ? 7100110 : 7100100;
+    error.preparationFailure = true;
+    error.pillowShortage = pillowShortage;
+    error.unpreparedTokenIds = unpreparedTokenIds;
+    error.preparationErrors = relevantErrors;
+    throw error;
+  }
+
+  async reconnectAllAfterPreparationFailure() {
+    this.dispose();
+    for (const client of this.clients.values()) {
+      try {
+        client.disconnect();
+      } catch {
+        // Best effort. Every account will be recreated by connect().
+      }
+    }
+    this.log(
+      `准备失败，全部账号已断开，等待 ${NIGHTMARE_PREPARATION_RETRY_DELAY_MS / 1_000} 秒后重连`,
+      "warning",
+    );
+    await this.sleep(NIGHTMARE_PREPARATION_RETRY_DELAY_MS);
+
+    const failures = [];
+    for (const [tokenId, client] of this.clients.entries()) {
+      try {
+        await client.connect(15_000);
+        const response = await client.sendWithPromise(
+          "role_getroleinfo",
+          {},
+          10_000,
+        );
+        const actualRoleId = numberValue(
+          response?.role?.roleId ?? response?.roleId,
+        );
+        const expectedRoleId = this.roleId(tokenId);
+        if (
+          actualRoleId > 0 &&
+          expectedRoleId > 0 &&
+          actualRoleId !== expectedRoleId
+        ) {
+          throw new Error(
+            `重连角色不一致：期望 ${expectedRoleId}，实际 ${actualRoleId}`,
+          );
+        }
+      } catch (error) {
+        failures.push(`${tokenLabel(this.token(tokenId))}: ${error.message}`);
+      }
+    }
+    if (failures.length > 0) {
+      throw new Error(`准备失败后重连账号失败：${failures.join("；")}`);
+    }
+    await this.initializeRoleIds();
+    this.attachRoomListeners();
+    this.log("准备失败后的全部账号重连完成", "success");
+  }
+
+  async prepareWithRetry(
+    team,
+    { maxAttempts = NIGHTMARE_PREPARATION_ATTEMPTS } = {},
+  ) {
+    const attempts = Math.max(
+      1,
+      Math.min(NIGHTMARE_PREPARATION_ATTEMPTS, Number(maxAttempts) || 1),
+    );
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const prepared = await this.prepareMembers(team);
+        if (attempt > 1) {
+          this.log(`队伍准备在第 ${attempt}/${attempts} 次尝试成功`, "success");
+        }
+        prepared.preparationAttempts = attempt;
+        return prepared;
+      } catch (error) {
+        if (!isNightmarePillowShortage(error)) throw error;
+        error.preparationAttempts = attempt;
+        this.log(
+          `队伍“${team.name || team.id}”准备失败（${attempt}/${attempts}）：${error.message}`,
+          "warning",
+        );
+        try {
+          await this.dismissChallenge(team);
+        } catch (cleanupError) {
+          const exhausted = new Error(
+            `队伍准备失败且无法确认解散：${cleanupError.message}`,
+          );
+          exhausted.code = error.code;
+          exhausted.pillowShortage = true;
+          exhausted.preparationFailure = true;
+          exhausted.preparationExhausted = true;
+          exhausted.cleanupUncertain = true;
+          exhausted.preparationAttempts = attempt;
+          throw exhausted;
+        }
+        if (attempt >= attempts) {
+          error.preparationExhausted = true;
+          error.cleanupConfirmed = this.teamCleanupConfirmed;
+          throw error;
+        }
+        try {
+          await this.reconnectAllAfterPreparationFailure();
+        } catch (reconnectError) {
+          reconnectError.preparationExhausted = true;
+          reconnectError.cleanupConfirmed = this.teamCleanupConfirmed;
+          reconnectError.preparationAttempts = attempt;
+          throw reconnectError;
+        }
+      }
+    }
+    throw new Error("队伍准备重试未产生结果");
   }
 
   async prepareMembers(team) {
@@ -923,6 +1089,7 @@ export class NightmareRunner {
     const memberMap = new Map(
       members.map((entry) => [Number(entry.roleId), entry]),
     );
+    const preparationErrors = [];
     for (const tokenId of this.activeTokenIds) {
       if (tokenId === leaderId) continue;
       const roleId = this.roleId(tokenId);
@@ -935,6 +1102,7 @@ export class NightmareRunner {
           8_000,
         );
       } catch (error) {
+        preparationErrors.push({ tokenId, error });
         this.log(
           `${tokenLabel(this.token(tokenId))}: 队伍准备失败 (${error.message})`,
           "warning",
@@ -942,6 +1110,11 @@ export class NightmareRunner {
       }
       await this.sleep(300);
     }
+    await this.verifyTeamPreparation(team, {
+      teamId: this.teamId,
+      activeTokenIds: [...this.activeTokenIds],
+      preparationErrors,
+    });
     return {
       teamId: this.teamId,
       activeTokenIds: [...this.activeTokenIds],
@@ -1397,6 +1570,7 @@ export class NightmareRunner {
       onPause = null,
       onResume = null,
       restoreFormationsOnComplete = true,
+      preparationMaxAttempts = 1,
     } = {},
   ) {
     this.attachRoomListeners();
@@ -1454,7 +1628,9 @@ export class NightmareRunner {
           // A previous failed/incomplete run may have saved layer 8. Once a
           // new room is opened, the authoritative start layer is always 1.
           startLayer = 1;
-          const prepared = await this.prepareMembers(team);
+          const prepared = await this.prepareWithRetry(team, {
+            maxAttempts: preparationMaxAttempts,
+          });
           this.log(`第 ${attempt}/${team.maxAttempts} 次挑战开始`, "info");
           await this.openRoom(team);
           await saveState({
@@ -1576,11 +1752,22 @@ export class NightmareRunner {
       }
       return { success: false, attempts: team.maxAttempts };
     } catch (error) {
-      this.log(
-        `十殿流程暂停，保留队伍和房间等待人工处理：${error.message}`,
-        "error",
-      );
-      if (!this.teamCleanupConfirmed && (this.roomId || this.teamId)) {
+      if (error.preparationExhausted && this.teamCleanupConfirmed) {
+        this.log(
+          `十殿队伍“${team.name || team.id}”准备重试已用完，跳过后续挑战：${error.message}`,
+          "warning",
+        );
+      } else {
+        this.log(
+          `十殿流程暂停，保留队伍和房间等待人工处理：${error.message}`,
+          "error",
+        );
+      }
+      if (
+        !(error.preparationExhausted && this.teamCleanupConfirmed) &&
+        !this.teamCleanupConfirmed &&
+        (this.roomId || this.teamId)
+      ) {
         error.cleanupUncertain = true;
       }
       throw error;
