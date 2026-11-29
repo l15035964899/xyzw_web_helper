@@ -90,3 +90,17 @@ test("the API middleware precedes every API route and leaves health public", asy
       middleware.position,
   );
 });
+
+test("game BIN retrieval accepts the authenticated web session but remains private", async () => {
+  const source = await readFile(
+    new URL("../render-backend/server.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /app\.post\("\/api\/tokens\/:id\/game-bin",\s*async/);
+  assert.doesNotMatch(
+    source,
+    /app\.post\("\/api\/tokens\/:id\/game-bin",\s*apiKeyOnly/,
+  );
+  assert.match(source, /"Cache-Control": "no-store, private"/);
+  assert.match(source, /"X-Content-Type-Options": "nosniff"/);
+});

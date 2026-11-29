@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import test from "node:test";
 import {
   arrayBufferToBase64,
+  buildTokenSyncNotice,
   decodeLocalTokenPayload,
   dedupeLocalTokenRecords,
   syncLocalTokensToServer,
@@ -87,6 +88,11 @@ test("sync uploads the local BIN as a private refresh credential", async () => {
       if (path.endsWith("/refresh-credential") && options.method === "PUT") {
         return { ok: true };
       }
+      if (path === "/api/token-refresh/status") {
+        return {
+          tokens: [{ id: "server-a", refresh_credential_configured: true }],
+        };
+      }
       if (path.startsWith("/api/tokens/") && options.method === "PATCH") {
         return [{ ...server[0], importMethod: "wxQrcode" }];
       }
@@ -113,6 +119,8 @@ test("sync uploads the local BIN as a private refresh credential", async () => {
     assert.equal(result.refreshCredentialsConfigured, 1);
     assert.equal(result.refreshCredentialsMissing, 0);
     assert.equal(result.refreshCredentialsFailed, 0);
+    assert.equal(result.refreshCredentialsConfiguredNas, 1);
+    assert.equal(result.refreshCredentialsMissingNas, 0);
     assert.equal(arrayBufferToBase64(bin.buffer), "AQIDBAU=");
     const upload = calls.find(({ path }) =>
       path.endsWith("/refresh-credential"),
@@ -123,6 +131,70 @@ test("sync uploads the local BIN as a private refresh credential", async () => {
   } finally {
     globalThis.localStorage = previousStorage;
   }
+});
+
+test("sync notice treats local BIN absence as informational when NAS is configured", () => {
+  const notice = buildTokenSyncNotice({
+    created: 0,
+    updated: 12,
+    localDuplicatesIgnored: 0,
+    failed: 0,
+    refreshCredentialsMissing: 12,
+    refreshCredentialsFailed: 0,
+    refreshCredentialsConfiguredNas: 12,
+    refreshCredentialsMissingNas: 0,
+    refreshCredentialsTotalNas: 12,
+  });
+
+  assert.equal(notice.type, "info");
+  assert.match(notice.message, /本机缺少 12 个 BIN/);
+  assert.match(notice.message, /NAS 自动刷新凭据 12\/12 已配置/);
+  assert.doesNotMatch(notice.message, /自动刷新不可用/);
+});
+
+test("sync notice warns when NAS itself lacks refresh credentials", () => {
+  const notice = buildTokenSyncNotice({
+    created: 0,
+    updated: 12,
+    failed: 0,
+    refreshCredentialsMissing: 12,
+    refreshCredentialsConfiguredNas: 0,
+    refreshCredentialsMissingNas: 12,
+    refreshCredentialsTotalNas: 12,
+  });
+
+  assert.equal(notice.type, "warning");
+  assert.match(notice.message, /NAS 自动刷新凭据 0\/12/);
+  assert.match(notice.message, /自动刷新不可用/);
+});
+
+test("sync notice does not misreport local BIN gaps as account sync failures", () => {
+  const notice = buildTokenSyncNotice({
+    created: 0,
+    updated: 12,
+    failed: 0,
+    refreshCredentialsMissing: 12,
+    refreshCredentialsConfiguredNas: 12,
+    refreshCredentialsMissingNas: 0,
+    refreshCredentialsTotalNas: 12,
+  });
+
+  assert.equal(notice.type, "info");
+  assert.doesNotMatch(notice.message, /Token 同步失败/);
+});
+
+test("sync notice warns when NAS credential status cannot be confirmed", () => {
+  const notice = buildTokenSyncNotice({
+    created: 0,
+    updated: 12,
+    failed: 0,
+    refreshCredentialsMissing: 0,
+    refreshCredentialsStatusError: "status unavailable",
+  });
+
+  assert.equal(notice.type, "warning");
+  assert.match(notice.message, /无法确认 NAS 自动刷新凭据状态/);
+  assert.match(notice.message, /status unavailable/);
 });
 
 test("sync updates existing role and adds a new account with local settings", async () => {

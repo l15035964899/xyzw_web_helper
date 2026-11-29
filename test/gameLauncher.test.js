@@ -571,6 +571,38 @@ test("resolveGameBinBuffer prefers the desktop NAS bridge and falls back locally
   );
 });
 
+test("resolveGameBinBuffer uses the web NAS channel and keeps local BIN as fallback", async () => {
+  const remote = Uint8Array.from([112, 108, 4, 3, 2]).buffer;
+  const local = Uint8Array.from([112, 108, 8, 9]).buffer;
+
+  assert.deepEqual(
+    await launcher.resolveGameBinBuffer(
+      { id: "account-a" },
+      {
+        getArrayBuffer: async () => local,
+        getNasGameBin: async (token) => {
+          assert.equal(token.id, "account-a");
+          return remote;
+        },
+      },
+    ),
+    remote,
+  );
+
+  assert.deepEqual(
+    await launcher.resolveGameBinBuffer(
+      { id: "account-a" },
+      {
+        getArrayBuffer: async () => local,
+        getNasGameBin: async () => {
+          throw new Error("NAS 未保存该账号的 BIN");
+        },
+      },
+    ),
+    local,
+  );
+});
+
 test("single-game launch is scoped and its BIN can be cleaned and reseeded", async () => {
   const local = new MemoryStorage();
   const session = new MemoryStorage();

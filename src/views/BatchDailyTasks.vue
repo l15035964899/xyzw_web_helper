@@ -3336,7 +3336,10 @@ import {
   hasSelectedScheduleTokens,
   mapLocalTokenIdsToScheduleIds,
 } from "@/utils/scheduleTokenSelection";
-import { syncLocalTokensToServer } from "@/utils/serverTokenSync";
+import {
+  buildTokenSyncNotice,
+  syncLocalTokensToServer,
+} from "@/utils/serverTokenSync";
 import { sortScheduledTasks } from "@/utils/sortScheduledTasks";
 
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
@@ -5200,19 +5203,8 @@ const syncAccountsToNas = ({ quiet = false } = {}) => {
       );
       serverAccounts.value = result.accounts || [];
       if (!quiet) {
-        if (
-          result.failed ||
-          result.refreshCredentialsMissing ||
-          result.refreshCredentialsFailed
-        ) {
-          message.warning(
-            `账号同步完成：新增 ${result.created}，更新 ${result.updated}，忽略重复 ${result.localDuplicatesIgnored}，失败 ${result.failed}；自动刷新凭据已配置 ${result.refreshCredentialsConfigured}，缺少 ${result.refreshCredentialsMissing}，上传失败 ${result.refreshCredentialsFailed}`,
-          );
-        } else {
-          message.success(
-            `NAS 账号已同步：新增 ${result.created}，更新 ${result.updated}，忽略重复 ${result.localDuplicatesIgnored}；自动刷新凭据 ${result.refreshCredentialsConfigured} 个`,
-          );
-        }
+        const notice = buildTokenSyncNotice(result);
+        message[notice.type](notice.message);
       }
       return result;
     } catch (error) {

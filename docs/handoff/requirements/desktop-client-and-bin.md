@@ -1,8 +1,8 @@
-# 桌面端与 BIN 通道设计
+# 桌面端、浏览器与 BIN 通道设计
 
 > 状态：已实现
 > 当前版本：`2.1.3`
-> 目标：桌面端复用网页界面，同时安全访问 NAS
+> 目标：桌面端和浏览器复用网页界面，同时按需临时读取 NAS BIN
 
 ## 1. 架构
 
@@ -40,21 +40,31 @@ API Key 使用 Electron `safeStorage` 加密保存。
 POST /api/tokens/:id/game-bin
 ```
 
+两个调用方：
+
+- Electron 主进程：使用 API Key，通过受限 IPC 读取单个账号 BIN。
+- 浏览器：使用当前 NAS API 的已认证网页会话，直接读取原始字节。
+
 安全约束：
 
-- 只接受 API Key，不接受普通网页会话
-- 不通过通用 `/api` 代理暴露给渲染页
-- 设置 `Cache-Control: no-store`
-- 响应无缓存
-- 不把 BIN 写入用户持久文件
+- 接口受 `/api` 全局认证保护，只接受 API Key 或已认证网页会话。
+- 只返回单个账号的临时 BIN 响应，不进入 `/api/tokens` 账号列表。
+- 设置 `Cache-Control: no-store`，响应无缓存。
+- 不把 BIN 写入用户持久文件。
+- 浏览器请求使用 `POST`、`cache: no-store`，BIN 只保存在页面内存和游戏隔离作用域。
 
 流程：
 
-1. Electron 主进程通过受限 IPC 获取单账号 BIN。
-2. BIN 只在当前游戏隔离作用域写入。
-3. 游戏 ready 后删除 `bin_data_*`。
-4. 返回、关闭、启动失败时清空作用域和内存副本。
-5. 刷新 iframe 时只从内存中临时重新注入。
+1. 浏览器先按 `serverAccountId` 或 NAS Token ID 映射确定账号。
+2. 通过已认证接口读取单账号 BIN，NAS 读取失败时才回退本机 IndexedDB。
+3. Electron 继续通过主进程受限 IPC 获取单账号 BIN。
+4. BIN 只在当前游戏隔离作用域写入。
+5. 游戏 ready 后删除 `bin_data_*`。
+6. 返回、关闭、启动失败时清空作用域和内存副本。
+7. 刷新 iframe 时只从内存中临时重新注入。
+
+桌面端本地代理仍禁止渲染页直接请求 `/api/tokens/:id/game-bin`，只能使用
+受限 IPC。浏览器访问的是 NAS 服务端接口，不经过桌面本地代理。
 
 ## 4. 游戏作用域
 
@@ -80,6 +90,7 @@ desktop/nas.cjs
 desktop/config.cjs
 desktop/preload.cjs
 desktop/setup.html
+src/api/gameBin.js
 src/utils/gameLauncher.js
 src/views/Dashboard.vue
 src/views/GamePlayer.vue
@@ -93,6 +104,8 @@ render-backend/server.js
 ```text
 desktop/test/*.test.cjs
 test/gameLauncher.test.js
+test/gameBinWeb.test.js
+test/apiKeyAuth.test.js
 ```
 
 ## 6. 构建
@@ -117,7 +130,8 @@ macOS 需要本地网络权限。正式版本应使用固定 UUID 和代码签�
 ## 7. 禁止事项
 
 - 不让 API Key 进入渲染进程。
-- 不把完整 BIN写入日志、错误响应或持久缓存。
-- 不新增渲染页可直接读取 BIN 的本地接口。
+- 不把完整 BIN 写入日志、错误响应或持久缓存。
+- 桌面本地代理不允许渲染页直接读取 BIN，仍必须使用受限 IPC。
+- 浏览器 NAS BIN 接口必须保持全局认证、单账号响应、无缓存和大小上限。
 - 不和网页端同时控制同一游戏账号。
 - 不在构建测试并行时运行网页 build，避免 `dist` 快照竞争。

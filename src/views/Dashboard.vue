@@ -63,6 +63,7 @@ import {
 import { useMessage } from "naive-ui";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
+import { fetchGameBinFromNas } from "@/api/gameBin";
 import useIndexedDB from "@/hooks/useIndexedDB";
 import { useTokenStore } from "@/stores/tokenStore";
 import {
@@ -82,7 +83,10 @@ const openGame = async () => {
     return;
   }
   try {
-    const binData = await resolveGameBinBuffer(token, { getArrayBuffer });
+    const binData = await resolveGameBinBuffer(token, {
+      getArrayBuffer,
+      getNasGameBin: fetchGameBinFromNas,
+    });
     if (!binData) {
       message.error("该账号在 NAS 和本机都没有可用的 BIN");
       return;

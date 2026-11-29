@@ -56,7 +56,7 @@ test("network failures are translated into actionable Chinese messages", () => {
   );
 });
 
-test("desktop fetches one account BIN through the API-key-only NAS route", async (t) => {
+test("desktop fetches one account BIN with its NAS API key", async (t) => {
   const expected = Buffer.from([112, 108, 1, 2, 3]);
   const server = http.createServer((req, res) => {
     assert.equal(req.method, "POST");

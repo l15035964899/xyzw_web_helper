@@ -2220,7 +2220,6 @@ app.get("/health", (req, res) => {
 
 app.use(createAppAuthMiddleware());
 // API routes accept either the shared API key or the authenticated web session.
-const apiKeyOnly = createApiKeyMiddleware(() => process.env.API_KEY);
 app.use(
   "/api",
   createApiKeyMiddleware(
@@ -2884,7 +2883,7 @@ app.get("/api/tokens", async (req, res) => {
   }
 });
 
-app.post("/api/tokens/:id/game-bin", apiKeyOnly, async (req, res) => {
+app.post("/api/tokens/:id/game-bin", async (req, res) => {
   try {
     const token = (await dataStore.listTokens()).find(
       (entry) => String(entry.id) === String(req.params.id),

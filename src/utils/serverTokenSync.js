@@ -141,6 +141,88 @@ function readLocalSettings(tokenId) {
   }
 }
 
+async function readNasRefreshCredentialSummary(request, serverTokens) {
+  try {
+    const status = await request("/api/token-refresh/status");
+    const statusTokens = Array.isArray(status?.tokens) ? status.tokens : [];
+    const configured = statusTokens.filter(
+      (token) => token?.refresh_credential_configured,
+    ).length;
+    return {
+      total: statusTokens.length || serverTokens.length,
+      configured,
+      missing: Math.max(
+        0,
+        (statusTokens.length || serverTokens.length) - configured,
+      ),
+      error: null,
+    };
+  } catch (error) {
+    return {
+      total: serverTokens.length,
+      configured: null,
+      missing: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/**
+ * Build a user-facing result that distinguishes local upload capability from
+ * the authoritative NAS refresh-credential state.
+ */
+export function buildTokenSyncNotice(result = {}) {
+  const created = Number(result.created) || 0;
+  const updated = Number(result.updated) || 0;
+  const duplicates = Number(result.localDuplicatesIgnored) || 0;
+  const accountFailures = Number(result.failed) || 0;
+  const localMissing = Number(result.refreshCredentialsMissing) || 0;
+  const uploadFailures = Number(result.refreshCredentialsFailed) || 0;
+  const nasConfigured = result.refreshCredentialsConfiguredNas;
+  const nasMissing = result.refreshCredentialsMissingNas;
+  const nasTotal = result.refreshCredentialsTotalNas;
+  const nasStatusError = result.refreshCredentialsStatusError;
+  const summary = `账号同步完成：新增 ${created}，更新 ${updated}，忽略重复 ${duplicates}`;
+  const localDetails = [];
+  if (localMissing > 0) {
+    localDetails.push(`本机缺少 ${localMissing} 个 BIN，已跳过上传`);
+  }
+  if (uploadFailures > 0) {
+    localDetails.push(`BIN 上传失败 ${uploadFailures} 个`);
+  }
+  const localText =
+    localDetails.length > 0 ? `；${localDetails.join("；")}` : "";
+
+  if (accountFailures > 0) {
+    return {
+      type: "warning",
+      message: `${summary}，Token 同步失败 ${accountFailures} 个${localText}`,
+    };
+  }
+  if (nasStatusError || nasMissing === null || nasMissing === undefined) {
+    return {
+      type: "warning",
+      message: `${summary}；无法确认 NAS 自动刷新凭据状态${
+        nasStatusError ? `（${nasStatusError}）` : ""
+      }${localText}`,
+    };
+  }
+  if (Number(nasMissing) > 0) {
+    return {
+      type: "warning",
+      message: `${summary}；NAS 自动刷新凭据 ${Number(nasConfigured) || 0}/${
+        Number(nasTotal) || 0
+      }，仍缺少 ${Number(nasMissing)} 个，自动刷新不可用${localText}`,
+    };
+  }
+  return {
+    type: localMissing > 0 || uploadFailures > 0 ? "info" : "success",
+    message: `${summary}；NAS 自动刷新凭据 ${Number(nasConfigured) || 0}/${
+      Number(nasTotal) || 0
+    } 已配置${localText}`,
+  };
+}
+
 /**
  * Upsert browser-local tokens and their per-account settings into the NAS store.
  * Existing server accounts are matched by roleId so task selections stay intact.
@@ -254,6 +336,10 @@ export async function syncLocalTokensToServer({
     }
   }
 
+  const nasCredentials = await readNasRefreshCredentialSummary(
+    request,
+    serverTokens,
+  );
   return {
     created,
     updated,
@@ -261,6 +347,10 @@ export async function syncLocalTokensToServer({
     refreshCredentialsConfigured,
     refreshCredentialsMissing,
     refreshCredentialsFailed,
+    refreshCredentialsConfiguredNas: nasCredentials.configured,
+    refreshCredentialsMissingNas: nasCredentials.missing,
+    refreshCredentialsTotalNas: nasCredentials.total,
+    refreshCredentialsStatusError: nasCredentials.error,
     localDuplicates: localDedupe.duplicates,
     localDuplicatesIgnored: localDedupe.duplicates.length,
     tokenIdMap,

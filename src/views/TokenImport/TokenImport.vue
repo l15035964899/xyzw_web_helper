@@ -767,6 +767,7 @@ import {
 import { NAlert, NIcon, useDialog, useMessage } from "naive-ui";
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { fetchGameBinFromNas } from "@/api/gameBin";
 import { loadServerConnection, serverRequest } from "@/api/serverTasks";
 import useIndexedDB from "@/hooks/useIndexedDB";
 
@@ -789,7 +790,10 @@ import {
   selectAllTokenIds,
   toggleTokenSelection,
 } from "@/utils/gameSelection";
-import { syncLocalTokensToServer } from "@/utils/serverTokenSync";
+import {
+  buildTokenSyncNotice,
+  syncLocalTokensToServer,
+} from "@/utils/serverTokenSync";
 import { scheduleAuthUserRequest, transformToken } from "@/utils/token";
 import {
   generateBinFromCombUser,
@@ -1933,19 +1937,8 @@ const goToBatchDaily = async () => {
         await tokenStore.removeToken(duplicate.id);
       }
     }
-    if (
-      result.failed ||
-      result.refreshCredentialsMissing ||
-      result.refreshCredentialsFailed
-    ) {
-      message.warning(
-        `账号同步完成；新增 ${result.created}，更新 ${result.updated}，忽略重复 ${result.localDuplicatesIgnored}，Token 失败 ${result.failed}；自动刷新凭据已配置 ${result.refreshCredentialsConfigured}，缺少 ${result.refreshCredentialsMissing}，上传失败 ${result.refreshCredentialsFailed}`,
-      );
-    } else {
-      message.success(
-        `已同步到 NAS：新增 ${result.created} 个，更新 ${result.updated} 个，忽略重复 ${result.localDuplicatesIgnored} 个；自动刷新凭据 ${result.refreshCredentialsConfigured} 个`,
-      );
-    }
+    const notice = buildTokenSyncNotice(result);
+    message[notice.type](notice.message);
   } catch (error) {
     message.error(`同步到服务器失败：${error.message}`);
   } finally {
@@ -1968,7 +1961,12 @@ async function openSelectedGames() {
       tokens: tokensToOpen,
       getArrayBuffer: async (tokenId) => {
         const token = tokensToOpen.find((item) => item.id === tokenId);
-        return token ? resolveGameBinBuffer(token, { getArrayBuffer }) : null;
+        return token
+          ? resolveGameBinBuffer(token, {
+              getArrayBuffer,
+              getNasGameBin: fetchGameBinFromNas,
+            })
+          : null;
       },
       localStorage: window.localStorage,
       sessionStorage: window.sessionStorage,
@@ -1998,7 +1996,10 @@ const openGame = async () => {
     return;
   }
   try {
-    const binData = await resolveGameBinBuffer(token, { getArrayBuffer });
+    const binData = await resolveGameBinBuffer(token, {
+      getArrayBuffer,
+      getNasGameBin: fetchGameBinFromNas,
+    });
     if (!binData) {
       message.error("该账号在 NAS 和本机都没有可用的 BIN");
       return;

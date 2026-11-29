@@ -322,10 +322,15 @@ function toArrayBuffer(value) {
 
 export async function resolveGameBinBuffer(
   token,
-  { getArrayBuffer, desktopBridge = globalThis.window?.xyzwDesktop } = {},
+  {
+    getArrayBuffer,
+    getNasGameBin,
+    desktopBridge = globalThis.window?.xyzwDesktop,
+  } = {},
 ) {
   let remoteError = null;
-  if (typeof desktopBridge?.getGameBin === "function") {
+  const hasDesktopBridge = typeof desktopBridge?.getGameBin === "function";
+  if (hasDesktopBridge) {
     try {
       const result = await desktopBridge.getGameBin(String(token.id));
       if (result?.ok) {
@@ -335,6 +340,14 @@ export async function resolveGameBinBuffer(
       } else {
         remoteError = result?.error || "从 NAS 读取 BIN 失败";
       }
+    } catch (error) {
+      remoteError = error?.message || "从 NAS 读取 BIN 失败";
+    }
+  } else if (typeof getNasGameBin === "function") {
+    try {
+      const data = toArrayBuffer(await getNasGameBin(token));
+      if (data?.byteLength > 0) return data;
+      remoteError = "NAS 返回的 BIN 为空";
     } catch (error) {
       remoteError = error?.message || "从 NAS 读取 BIN 失败";
     }

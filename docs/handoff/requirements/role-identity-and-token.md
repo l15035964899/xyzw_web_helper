@@ -68,6 +68,18 @@ token-refresh-credentials.json
 
 查询账号 API 不返回 BIN。
 
+浏览器打开游戏时，可通过已认证的单账号临时接口把 NAS BIN 读入内存并注入
+游戏隔离作用域；该操作不更新 Token、不写入本机持久 BIN，也不改变
+`/api/tokens` 的返回范围。
+
+同步提示规则：
+
+- 浏览器 IndexedDB 没有 BIN，只表示本机没有可上传凭据，不能直接判定 NAS 缺少。
+- 账号同步完成后查询 `/api/token-refresh/status`，以 NAS 实际状态为最终结果。
+- NAS 已配置 BIN 时，本机缺少只显示普通信息提示。
+- 只有 NAS 确实缺少 BIN、Token 同步失败或无法确认 NAS 状态时才显示警告。
+- 从 NAS 恢复账号时不下载 BIN，因此普通 NAS 账号同步不应被当作错误。
+
 ## 4. Token 自动刷新
 
 - 默认阈值：约 20 小时
