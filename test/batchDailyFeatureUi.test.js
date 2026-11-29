@@ -48,3 +48,15 @@ test("nightmare sequence is scheduled-only and cannot run from the task list", (
   assert.match(batchDaily, /自动十殿请到十殿配置页单队开始挑战/);
   assert.match(batchDaily, /按十殿配置页顺序执行所有启用队伍/);
 });
+
+test("monthly war guess cheer is not gated by an activity date or time", () => {
+  assert.doesNotMatch(
+    batchDaily,
+    /isWarGuessActivityOpen|warGuessActivityTip|getFourthSundayOfMonth/,
+  );
+  assert.doesNotMatch(batchDaily, /第四个周日|00:00-19:55/);
+  assert.match(
+    batchDaily,
+    /@click="openWarGuessModal"\s+:disabled="\s*isRunning \|\| selectedTokens\.length === 0\s*"/,
+  );
+});
