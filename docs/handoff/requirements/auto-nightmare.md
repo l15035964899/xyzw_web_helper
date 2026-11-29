@@ -1,8 +1,8 @@
 # 自动十殿设计文档
 
 > 状态：已实现并部署；共享主力序列、跨周、任务级可选层符咒已接入
-> 实现提交：`3e40df5`、`f6656c7`
-> 当前镜像：`ghcr.io/l15035964899/xyzw-nas-all:05b2ab6-nas-pushing-20261127-r1`
+> 实现提交：`3e40df5`、`f6656c7`、`619516e`
+> 当前镜像：`ghcr.io/l15035964899/xyzw-nas-all:e0a00b4-nightmare34`
 > 入口：批量日常 → 十殿配置
 > 核心文件：`render-backend/lib/nightmareRunner.js`
 
