@@ -98,6 +98,12 @@ pushing-runs.json
 - “全部 ERROR”走独立 API，不能前端只过滤最近 100 条
 - 每天 00:00 上海时间清理前天及更早日志
 - 任务结束写 `taskCompleted`
+- 定时任务列表“删除”后提供“上次执行日志”按钮
+- “上次执行日志”按最近一次非空 `run_id` 汇总，不混入旧运行日志
+- 原生日志没有 `run_id` 时，回退显示最近 200 条任务日志
+- 上次执行日志和页面右侧执行日志统一使用 `all / info / warn / error` 下拉筛选
+- `success` 日志归入 `info`，`warning` 日志归入 `warn`
+- 页面右侧原“只看错误”复选框已移除
 
 接口：
 
@@ -120,6 +126,8 @@ src/utils/batch/tasksStore.js
 render-backend/lib/nativeBatchTasks.js
 render-backend/server.js
 src/api/batchSchedules.js
+src/utils/lastTaskRunLogs.js
+src/utils/logTypeFilter.js
 ```
 
 页面能力：
@@ -131,6 +139,9 @@ src/api/batchSchedules.js
 - 下次执行时间
 - NAS 日志切换
 - 手动执行
+- 查看每个定时任务上次执行日志
+- 两侧执行日志均支持 `all / info / warn / error` 类型筛选
+- 月赛助威不受前端日期或时段限制，仅要求已选账号且当前未执行其他任务
 
 自动十殿必须单独成为一个定时任务。
 
@@ -184,3 +195,6 @@ node --test test/*.test.js
 - NAS 推图容器重启恢复
 - 任务完成日志
 - 全量错误日志扫描
+- 上次执行日志按最新 `run_id` 分组
+- 日志筛选兼容 `success→info`、`warning→warn`
+- 月赛助威按钮不再按第四个周日或 `19:55` 截止时间禁用
