@@ -49,6 +49,29 @@ test("nightmare sequence is scheduled-only and cannot run from the task list", (
   assert.match(batchDaily, /按十殿配置页顺序执行所有启用队伍/);
 });
 
+test("scheduled task list exposes the latest execution log after delete", () => {
+  assert.match(
+    batchDaily,
+    /删除\s*<\/n-button>\s*<n-button\s+size="tiny"\s+@click="openTaskRunLogs\(task\)"[\s\S]*?上次执行日志\s*<\/n-button>/,
+  );
+  assert.match(batchDaily, /title="上次执行日志"/);
+  assert.match(batchDaily, /selectLastTaskRunLogs/);
+  assert.match(batchDaily, /taskId:\s*task\.id,[\s\S]*?limit:\s*5000/);
+});
+
+test("both task log views use the all, info, warn and error selector", () => {
+  assert.match(
+    batchDaily,
+    /v-model:value="taskRunLogType"[\s\S]*?:options="LOG_TYPE_FILTER_OPTIONS"/,
+  );
+  assert.match(
+    batchDaily,
+    /v-model:value="logTypeFilter"[\s\S]*?:options="LOG_TYPE_FILTER_OPTIONS"/,
+  );
+  assert.doesNotMatch(batchDaily, /filterErrorsOnly|只看错误/);
+  assert.match(batchDaily, /v-for="log in filteredTaskRunLogs"/);
+});
+
 test("monthly war guess cheer is not gated by an activity date or time", () => {
   assert.doesNotMatch(
     batchDaily,

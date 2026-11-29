@@ -734,7 +734,7 @@
                       ? `正在执行: ${currentRunningTokenName}`
                       : "执行日志"
                   }}
-                  <span class="log-count">{{ displayLogs.length }}</span>
+                  <span class="log-count">{{ filteredLogs.length }}</span>
                 </div>
                 <n-radio-group
                   v-model:value="logSource"
@@ -749,9 +749,12 @@
                 <n-checkbox v-model:checked="autoScrollLog" size="small">
                   自动滚动
                 </n-checkbox>
-                <n-checkbox v-model:checked="filterErrorsOnly" size="small">
-                  只看错误
-                </n-checkbox>
+                <n-select
+                  v-model:value="logTypeFilter"
+                  :options="LOG_TYPE_FILTER_OPTIONS"
+                  size="small"
+                  class="log-type-select"
+                />
                 <n-tag v-if="errorCount > 0" type="error" size="small">
                   {{ errorCount }} 个错误
                 </n-tag>
@@ -1906,6 +1909,13 @@
                   >
                     删除
                   </n-button>
+                  <n-button
+                    size="tiny"
+                    @click="openTaskRunLogs(task)"
+                    title="查看上次执行日志"
+                  >
+                    上次执行日志
+                  </n-button>
                 </div>
               </td>
             </tr>
@@ -1931,6 +1941,88 @@
           :page-slot="5"
         />
       </div>
+    </n-modal>
+
+    <n-modal
+      v-model:show="showTaskRunLogsModal"
+      preset="card"
+      title="上次执行日志"
+      style="width: 92%; max-width: 1040px"
+    >
+      <n-space vertical :size="16">
+        <div class="task-run-log-summary">
+          <div class="task-run-log-title">
+            <n-tag type="info" size="small">
+              {{ taskRunLogsTask?.name || "定时任务" }}
+            </n-tag>
+            <n-text depth="3">
+              {{
+                taskRunLogs.length
+                  ? `${formatTaskLastRun(
+                      taskRunLogsMeta.startedAt,
+                    )} 至 ${formatTaskLastRun(taskRunLogsMeta.finishedAt)}`
+                  : `上次执行：${formatTaskLastRun(taskRunLogsTask?.lastRunAt)}`
+              }}
+            </n-text>
+          </div>
+          <n-space align="center" :size="8">
+            <n-tag
+              v-if="taskRunLogsMeta.counts.error"
+              type="error"
+              size="small"
+            >
+              {{ taskRunLogsMeta.counts.error }} 个错误
+            </n-tag>
+            <n-tag
+              v-if="taskRunLogsMeta.counts.warning"
+              type="warning"
+              size="small"
+            >
+              {{ taskRunLogsMeta.counts.warning }} 个警告
+            </n-tag>
+            <n-tag v-if="taskRunLogs.length" size="small">
+              显示 {{ filteredTaskRunLogs.length }} / 共
+              {{ taskRunLogs.length }} 条
+            </n-tag>
+            <n-select
+              v-model:value="taskRunLogType"
+              :options="LOG_TYPE_FILTER_OPTIONS"
+              size="small"
+              class="task-run-log-type-select"
+            />
+            <n-button
+              size="small"
+              :loading="taskRunLogsLoading"
+              @click="loadTaskRunLogs"
+            >
+              刷新
+            </n-button>
+          </n-space>
+        </div>
+        <n-spin :show="taskRunLogsLoading">
+          <div v-if="filteredTaskRunLogs.length" class="task-run-log-list">
+            <div
+              v-for="log in filteredTaskRunLogs"
+              :key="log.id || `${log.created_at}-${log.message}`"
+              class="task-run-log-row"
+            >
+              <span class="task-run-log-time">
+                {{ formatTaskLastRun(log.created_at) }}
+              </span>
+              <n-tag :type="taskLogTagType(log)" size="small">
+                {{ taskLogStatusLabel(log) }}
+              </n-tag>
+              <span class="task-run-log-message">
+                {{ log.message || "-" }}
+              </span>
+            </div>
+          </div>
+          <n-empty
+            v-else-if="!taskRunLogsLoading"
+            :description="taskRunLogsEmptyDescription"
+          />
+        </n-spin>
+      </n-space>
     </n-modal>
 
     <!-- NAS Accounts Modal -->
@@ -3319,6 +3411,8 @@ import {
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
 import { goldItemsConfig, merchantConfig } from "@/utils/dreamConstants";
 import { isSameGameValue } from "@/utils/gameValue.js";
+import { selectLastTaskRunLogs } from "@/utils/lastTaskRunLogs";
+import { LOG_TYPE_FILTER_OPTIONS, matchesLogType } from "@/utils/logTypeFilter";
 import { ensureManualLease, releaseManualLease } from "@/utils/manualLease";
 import { readNasTokenIdMap } from "@/utils/nasTokenBootstrap";
 import {
@@ -4008,6 +4102,23 @@ const syncingNasAccounts = ref(false);
 const nasTokenIdMap = ref(readNasTokenIdMap());
 const showTaskModal = ref(false); // Control the visibility of the add/edit task modal
 const showTasksModal = ref(false); // Control the visibility of the tasks list modal
+const showTaskRunLogsModal = ref(false);
+const taskRunLogsTask = ref(null);
+const taskRunLogs = ref([]);
+const taskRunLogsLoading = ref(false);
+const taskRunLogsMeta = ref(selectLastTaskRunLogs());
+const taskRunLogType = ref("all");
+let taskRunLogsRequestId = 0;
+const filteredTaskRunLogs = computed(() =>
+  taskRunLogs.value.filter((entry) =>
+    matchesLogType(entry.level || entry.status, taskRunLogType.value),
+  ),
+);
+const taskRunLogsEmptyDescription = computed(() =>
+  taskRunLogs.value.length
+    ? `当前没有 ${taskRunLogType.value} 类型的执行日志`
+    : "暂无可用的上次执行日志，日志可能已按保留策略清理",
+);
 const taskListPage = ref(1);
 const taskListPageSize = ref(10);
 const taskPageSizeOptions = [5, 10, 20, 50].map((value) => ({
@@ -4271,6 +4382,57 @@ const manualExecuteTask = async (task) => {
       (id) => id !== task.id,
     );
   }
+};
+
+const taskLogTagType = (entry) => {
+  const status = String(entry?.level || entry?.status || "info").toLowerCase();
+  if (status === "error") return "error";
+  if (status === "warning" || status === "warn") return "warning";
+  if (status === "success") return "success";
+  return "default";
+};
+
+const taskLogStatusLabel = (entry) => {
+  const status = String(entry?.level || entry?.status || "info").toLowerCase();
+  if (status === "error") return "错误";
+  if (status === "warning" || status === "warn") return "警告";
+  if (status === "success") return "成功";
+  return "信息";
+};
+
+const loadTaskRunLogs = async () => {
+  const task = taskRunLogsTask.value;
+  if (!task) return;
+  const requestId = ++taskRunLogsRequestId;
+  taskRunLogsLoading.value = true;
+  try {
+    const entries = await loadServerTaskLogs({
+      taskId: task.id,
+      limit: 5000,
+    });
+    if (requestId !== taskRunLogsRequestId) return;
+    const selection = selectLastTaskRunLogs(entries);
+    taskRunLogs.value = selection.logs;
+    taskRunLogsMeta.value = selection;
+  } catch (error) {
+    if (requestId !== taskRunLogsRequestId) return;
+    taskRunLogs.value = [];
+    taskRunLogsMeta.value = selectLastTaskRunLogs();
+    message.error(`读取上次执行日志失败：${error.message}`);
+  } finally {
+    if (requestId === taskRunLogsRequestId) {
+      taskRunLogsLoading.value = false;
+    }
+  }
+};
+
+const openTaskRunLogs = async (task) => {
+  taskRunLogsTask.value = task;
+  taskRunLogs.value = [];
+  taskRunLogsMeta.value = selectLastTaskRunLogs();
+  taskRunLogType.value = "all";
+  showTaskRunLogsModal.value = true;
+  await loadTaskRunLogs();
 };
 
 // Load scheduled tasks from NAS
@@ -6025,7 +6187,7 @@ const serverLogsLoading = ref(false);
 const logSource = ref("local");
 const logContainer = ref(null);
 const autoScrollLog = ref(true);
-const filterErrorsOnly = ref(false);
+const logTypeFilter = ref("all");
 
 const normalizedServerLogs = computed(() =>
   serverLogs.value.map((entry) => {
@@ -6049,15 +6211,14 @@ const displayLogs = computed(() =>
   logSource.value === "server" ? normalizedServerLogs.value : logs.value,
 );
 
-const errorCount = computed(() => {
-  return displayLogs.value.filter((log) => log.type === "error").length;
+const filteredLogs = computed(() => {
+  return displayLogs.value.filter((log) =>
+    matchesLogType(log.type, logTypeFilter.value),
+  );
 });
 
-const filteredLogs = computed(() => {
-  if (filterErrorsOnly.value) {
-    return displayLogs.value.filter((log) => log.type === "error");
-  }
-  return displayLogs.value;
+const errorCount = computed(() => {
+  return filteredLogs.value.filter((log) => log.type === "error").length;
 });
 
 const currentRunningTokenName = computed(() => {
@@ -6322,11 +6483,11 @@ watch(autoScrollLog, (newValue) => {
 });
 
 const copyLogs = () => {
-  if (displayLogs.value.length === 0) {
+  if (filteredLogs.value.length === 0) {
     message.warning("没有可复制的日志");
     return;
   }
-  const logText = displayLogs.value
+  const logText = filteredLogs.value
     .map((log) => `${log.time} ${log.message}`)
     .join("\n");
   navigator.clipboard
@@ -6349,8 +6510,7 @@ const loadServerLogs = async () => {
   serverLogsLoading.value = true;
   try {
     serverLogs.value = await loadServerTaskLogs({
-      limit: filterErrorsOnly.value ? 5000 : 300,
-      status: filterErrorsOnly.value ? "error" : null,
+      limit: logTypeFilter.value === "all" ? 300 : 5000,
     });
   } catch (error) {
     message.error(`读取 NAS 日志失败：${error.message}`);
@@ -6363,7 +6523,7 @@ watch(logSource, (source) => {
   if (source === "server") loadServerLogs();
 });
 
-watch(filterErrorsOnly, () => {
+watch(logTypeFilter, () => {
   if (logSource.value === "server") loadServerLogs();
 });
 
@@ -7197,7 +7357,7 @@ const stopBatch = () => {
 .task-table-actions {
   position: sticky;
   right: 0;
-  min-width: 190px;
+  min-width: 300px;
   background: var(--card-color, #fff);
 }
 
@@ -7216,6 +7376,65 @@ const stopBatch = () => {
   padding: 36px 16px !important;
   color: #98a2b3;
   text-align: center;
+}
+
+.task-run-log-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.task-run-log-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.log-type-select,
+.task-run-log-type-select {
+  width: 112px;
+}
+
+.task-run-log-list {
+  max-height: 62vh;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.task-run-log-row {
+  display: grid;
+  grid-template-columns: 170px 54px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.task-run-log-row:last-child {
+  border-bottom: none;
+}
+
+.task-run-log-row:hover {
+  background: var(--bg-tertiary, #fafafa);
+}
+
+.task-run-log-time {
+  color: #667085;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.task-run-log-message {
+  min-width: 0;
+  color: #344054;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .task-table-footer {
