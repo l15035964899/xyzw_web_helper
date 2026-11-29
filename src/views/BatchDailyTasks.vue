@@ -712,7 +712,12 @@
                 <n-button
                   size="small"
                   @click="openWarGuessModal"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="
+                    isRunning ||
+                    selectedTokens.length === 0 ||
+                    !isWarGuessActivityOpen
+                  "
+                  :title="isWarGuessActivityOpen ? '' : warGuessActivityTip"
                 >
                   月赛助威
                 </n-button>
@@ -3364,6 +3369,7 @@ import NightmareConfigModal from "@/components/Nightmare/NightmareConfigModal.vu
 import useIndexedDB from "@/hooks/useIndexedDB";
 import { $emit } from "@/stores/events/index.ts";
 import { gameTokens, tokenGroups, useTokenStore } from "@/stores/tokenStore";
+import { apexScheduleMap } from "@/utils/apexStageMap";
 // Import batch task modules
 import {
   addTaskSaveLog,
@@ -3430,8 +3436,8 @@ import {
   syncLocalTokensToServer,
 } from "@/utils/serverTokenSync";
 import { sortScheduledTasks } from "@/utils/sortScheduledTasks";
-
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
+import { getWarGuessActivityState } from "@/utils/warGuessSchedule";
 
 // Initialize token store, message service, and task runner
 const tokenStore = useTokenStore();
@@ -3567,6 +3573,13 @@ const isWeirdTowerActivityOpen = computed(() => {
   }
   return true;
 });
+
+const warGuessNowMs = ref(Date.now());
+const warGuessActivity = computed(() =>
+  getWarGuessActivityState(new Date(warGuessNowMs.value), apexScheduleMap),
+);
+const isWarGuessActivityOpen = computed(() => warGuessActivity.value.isOpen);
+const warGuessActivityTip = computed(() => warGuessActivity.value.tip);
 
 const selectedTokens = ref([]);
 const showArenaClearModal = ref(false);
@@ -5079,6 +5092,7 @@ const nextExecutionTimes = ref({});
 // Update countdowns for all tasks
 const updateCountdowns = () => {
   const now = Date.now();
+  warGuessNowMs.value = now;
 
   scheduledTasks.value.forEach((task) => {
     if (!task.enabled) {
