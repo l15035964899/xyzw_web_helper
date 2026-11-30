@@ -12,6 +12,7 @@
 | [desktop-client-and-bin.md](desktop-client-and-bin.md) | Electron、浏览器认证会话和临时 BIN 通道 |
 | [daily-task-reliability.md](daily-task-reliability.md) | 每日任务、宝箱、黑市、功法残卷、竞技场清票和错误处理 |
 | [nas-auto-pushing.md](nas-auto-pushing.md) | NAS 原生自动推图、并发、重登、持久化、账号让锁和手动火把 |
+| [monthly-progress-top-up.md](monthly-progress-top-up.md) | 月末钓鱼/竞技场补齐、胜负兼容和月末 Cron 守卫 |
 | [future-roadmap.md](future-roadmap.md) | 近期功能实现摘要、推图进度条待优化项和后续路线 |
 
 维护原则：

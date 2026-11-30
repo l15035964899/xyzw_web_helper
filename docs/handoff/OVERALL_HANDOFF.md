@@ -4,9 +4,9 @@
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
 > 最近发布代码：`ec32a2a`
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:ec32a2a-nightmare35`
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:fa90c08-month-end-arena-converge-20261130`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
-> 镜像说明：基于提交 `ec32a2a`，包含任务日志、浏览器 NAS BIN、十殿准备重试和月赛赛程修复。
+> 镜像说明：基于提交 `fa90c08`，包含月末任务守卫、竞技场自适应补齐和现有十殿/日志功能。
 
 ## 0. 文档定位
 
@@ -27,7 +27,7 @@
 | --- | --- |
 | NAS | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:ec32a2a-nightmare35` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:fa90c08-month-end-arena-converge-20261130` |
 | 存储 | `STORE_MODE=local` |
 | 健康接口 | `status=ok`、`activeCrons=13` |
 | NAS 账号 | 12 个，全部启用 |
@@ -36,7 +36,7 @@
 | 十殿任务 | 当前没有运行中的队伍 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
 | NAS 推图 | 已完成单账号在线运行，关闭浏览器、定时让锁和重启恢复仍待专项验收 |
-| Web/服务端测试 | 354 项通过 |
+| Web/服务端测试 | 363 项通过 |
 | 桌面端测试 | 17 项通过 |
 | 桌面端版本 | `2.1.3` |
 
@@ -84,6 +84,7 @@ origin/main = cf45acf
 | 桌面端、浏览器与 BIN | [desktop-client-and-bin.md](requirements/desktop-client-and-bin.md) | 已实现 NAS BIN 临时读取 |
 | 日常任务可靠性 | [daily-task-reliability.md](requirements/daily-task-reliability.md) | 已实现主要修复 |
 | NAS 原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，单账号在线运行通过 |
+| 月末活动补齐 | [monthly-progress-top-up.md](requirements/monthly-progress-top-up.md) | 已实现自适应竞技场补齐和月末执行守卫 |
 | 后续路线 | [future-roadmap.md](requirements/future-roadmap.md) | 部分已实现，其余需求集中记录 |
 
 需求目录另有 [索引](requirements/README.md)。

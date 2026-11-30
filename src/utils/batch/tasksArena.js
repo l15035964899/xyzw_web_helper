@@ -990,7 +990,9 @@ export function createTasksArena(deps) {
         }
 
         let safetyCounter = 0;
-        const safetyMaxFights = 100;
+        // Even if every battle is lost and grants only one point, the worst
+        // case cannot exceed the monthly arena target.
+        const safetyMaxFights = ARENA_TARGET;
         let round = 1;
         while (
           remaining > 0 &&
@@ -1126,7 +1128,9 @@ export function createTasksArena(deps) {
           finalResult?.activity || finalResult?.body?.activity || finalResult;
         const finalMyArenaInfo = finalAct.myArenaInfo || {};
         const finalArenaNum = Number(finalMyArenaInfo?.num || 0);
-        if (finalArenaNum >= shouldBe || finalArenaNum >= ARENA_TARGET) {
+        const reachedTarget =
+          finalArenaNum >= shouldBe || finalArenaNum >= ARENA_TARGET;
+        if (reachedTarget) {
           addLog({
             time: new Date().toLocaleTimeString(),
             message: `${token.name} 竞技场补齐完成，最终进度: ${finalArenaNum}/${ARENA_TARGET}`,
@@ -1153,7 +1157,7 @@ export function createTasksArena(deps) {
             5000,
           );
         }
-        tokenStatus.value[tokenId] = "completed";
+        tokenStatus.value[tokenId] = reachedTarget ? "completed" : "failed";
       } catch (error) {
         console.error(error);
         tokenStatus.value[tokenId] = "failed";

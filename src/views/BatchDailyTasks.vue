@@ -1866,6 +1866,14 @@
                       : task.cronExpression
                   }}
                 </code>
+                <n-tag
+                  v-if="isMonthEndTopUpTask(task)"
+                  size="small"
+                  type="warning"
+                  title="Cron 在 28-31 日检查，实际仅在本月最后一天自动执行"
+                >
+                  仅月末
+                </n-tag>
               </td>
               <td class="task-time-cell">
                 {{ formatTaskLastRun(task.lastRunAt) }}
@@ -4141,6 +4149,10 @@ const taskPageSizeOptions = [5, 10, 20, 50].map((value) => ({
 const taskListSearch = ref("");
 const showRedeemCodeModal = ref(false); // Control the visibility of the redeem code modal
 const editingTask = ref(null); // Currently editing task
+const MONTH_END_TOP_UP_TASKS = new Set(["batchTopUpFish", "batchTopUpArena"]);
+
+const isMonthEndTopUpTask = (task) =>
+  (task?.selectedTasks || []).some((key) => MONTH_END_TOP_UP_TASKS.has(key));
 
 function scheduleTokenValue(token) {
   return getScheduleTokenValue(token, nasTokenIdMap.value);

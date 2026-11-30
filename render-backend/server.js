@@ -31,6 +31,11 @@ import {
 } from "./lib/logSanitizer.js";
 import { getMaintenanceDelay } from "./lib/maintenanceWindow.js";
 import { ManualLeaseManager } from "./lib/manualLeaseManager.js";
+import {
+  getNextMonthEndCronRun,
+  isMonthEndTopUpTask,
+  shouldSkipMonthEndTask,
+} from "./lib/monthEndSchedule.js";
 import { createNativeTaskDefinitions } from "./lib/nativeBatchTasks.js";
 import {
   getArenaFormationMap,
@@ -1002,7 +1007,17 @@ const pushSessionManager = new PushSessionManager({
 
 async function executeTask(task, { source = "nas", retryAttempt = 0 } = {}) {
   if (!task?.id) throw new Error("任务缺少 id");
-  const isNightmareTask = parseTaskKeys(task).includes("nightmareChallenge");
+  const taskKeys = parseTaskKeys(task);
+  if (shouldSkipMonthEndTask({ taskKeys, source })) {
+    const message = `任务“${task.name}”仅在本月最后一天自动执行，今天不是月末，已跳过`;
+    addLog("INFO", "task", message, { taskId: task.id });
+    await logToDb(task.id, null, "monthEndSkip", "info", message, {
+      source,
+      level: "info",
+    });
+    return false;
+  }
+  const isNightmareTask = taskKeys.includes("nightmareChallenge");
   if (!isNightmareTask) {
     const gateWait = await nightmareSequenceGate.wait(task.id, {
       onWait: (ownerTaskId) => {
@@ -3002,8 +3017,12 @@ app.get("/api/tasks", async (req, res) => {
     const tasks = await dataStore.listTasks();
     res.json(
       tasks.map((task) => {
+        const cronExpression = task.cron_expr || task.cron_expression;
+        const taskKeys = parseTaskKeys(task);
         const next = task.enabled
-          ? getNextCronRun(task.cron_expr || task.cron_expression)
+          ? isMonthEndTopUpTask(taskKeys)
+            ? getNextMonthEndCronRun(cronExpression)
+            : getNextCronRun(cronExpression)
           : null;
         return {
           ...redactTaskSecret(task),

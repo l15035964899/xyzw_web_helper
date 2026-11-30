@@ -630,6 +630,166 @@ test("arena task uses each account's own formation setting", async () => {
   );
 });
 
+test("monthly arena top-up converges after losses with shrinking batches", async () => {
+  const progress = [230, 236, 238, 239, 240];
+  let progressReads = 0;
+  let tickets = 20;
+  let fights = 0;
+  const client = {
+    async sendWithPromise(cmd) {
+      if (cmd === "activity_get") {
+        const value = progress[Math.min(progressReads, progress.length - 1)];
+        progressReads += 1;
+        return { activity: { myArenaInfo: { num: value } } };
+      }
+      if (cmd === "role_getroleinfo") {
+        return { role: { items: { 1007: { quantity: tickets } } } };
+      }
+      if (cmd === "presetteam_getinfo") {
+        return { presetTeamInfo: { useTeamId: 1 } };
+      }
+      if (cmd === "arena_getareatarget") {
+        return { targets: [{ roleId: 9001 }] };
+      }
+      if (cmd === "fight_startareaarena") {
+        fights += 1;
+        tickets -= 1;
+      }
+      return {};
+    },
+  };
+
+  const [result] = await runNativeBatchTask("batchTopUpArena", client, {
+    token: token(),
+    task: { options: {} },
+    now: () => new Date("2026-11-30T04:00:00.000Z"),
+    wait: async () => {},
+  });
+
+  assert.equal(fights, 9);
+  assert.equal(progressReads, 5);
+  assert.equal(result.success, true);
+  assert.match(result.message, /4 批 \/ 战斗 9 次/);
+  assert.match(result.message, /进度 240\/240/);
+});
+
+test("monthly arena top-up stops its first batch once all wins reach target", async () => {
+  const progress = [230, 240];
+  let progressReads = 0;
+  let fights = 0;
+  const client = {
+    async sendWithPromise(cmd) {
+      if (cmd === "activity_get") {
+        const value = progress[Math.min(progressReads, progress.length - 1)];
+        progressReads += 1;
+        return { activity: { myArenaInfo: { num: value } } };
+      }
+      if (cmd === "role_getroleinfo") {
+        return { role: { items: { 1007: { quantity: 20 } } } };
+      }
+      if (cmd === "presetteam_getinfo") {
+        return { presetTeamInfo: { useTeamId: 1 } };
+      }
+      if (cmd === "arena_getareatarget") {
+        return { targets: [{ roleId: 9001 }] };
+      }
+      if (cmd === "fight_startareaarena") fights += 1;
+      return {};
+    },
+  };
+
+  const [result] = await runNativeBatchTask("batchTopUpArena", client, {
+    token: token(),
+    task: { options: {} },
+    now: () => new Date("2026-11-30T04:00:00.000Z"),
+    wait: async () => {},
+  });
+
+  assert.equal(fights, 5);
+  assert.equal(progressReads, 2);
+  assert.equal(result.success, true);
+});
+
+test("monthly arena top-up reports failure when tickets end below target", async () => {
+  const progress = [238, 239];
+  let progressReads = 0;
+  let fights = 0;
+  const client = {
+    async sendWithPromise(cmd) {
+      if (cmd === "activity_get") {
+        const value = progress[Math.min(progressReads, progress.length - 1)];
+        progressReads += 1;
+        return { activity: { myArenaInfo: { num: value } } };
+      }
+      if (cmd === "role_getroleinfo") {
+        return {
+          role: { items: { 1007: { quantity: fights === 0 ? 1 : 0 } } },
+        };
+      }
+      if (cmd === "presetteam_getinfo") {
+        return { presetTeamInfo: { useTeamId: 1 } };
+      }
+      if (cmd === "arena_getareatarget") {
+        return { targets: [{ roleId: 9001 }] };
+      }
+      if (cmd === "fight_startareaarena") fights += 1;
+      return {};
+    },
+  };
+
+  const [result] = await runNativeBatchTask("batchTopUpArena", client, {
+    token: token(),
+    task: { options: {} },
+    now: () => new Date("2026-11-30T04:00:00.000Z"),
+    wait: async () => {},
+  });
+
+  assert.equal(fights, 1);
+  assert.equal(result.success, false);
+  assert.equal(result.status, "warning");
+  assert.match(result.message, /未补齐/);
+  assert.match(result.message, /门票不足/);
+});
+
+test("monthly arena top-up does not replay a battle when progress cannot be confirmed", async () => {
+  let progressReads = 0;
+  let fights = 0;
+  const client = {
+    async sendWithPromise(cmd) {
+      if (cmd === "activity_get") {
+        progressReads += 1;
+        if (progressReads === 1) {
+          return { activity: { myArenaInfo: { num: 239 } } };
+        }
+        throw new Error("activity unavailable");
+      }
+      if (cmd === "role_getroleinfo") {
+        return { role: { items: { 1007: { quantity: 5 } } } };
+      }
+      if (cmd === "presetteam_getinfo") {
+        return { presetTeamInfo: { useTeamId: 1 } };
+      }
+      if (cmd === "arena_getareatarget") {
+        return { targets: [{ roleId: 9001 }] };
+      }
+      if (cmd === "fight_startareaarena") fights += 1;
+      return {};
+    },
+  };
+
+  const [result] = await runNativeBatchTask("batchTopUpArena", client, {
+    token: token(),
+    task: { options: {} },
+    now: () => new Date("2026-11-30T04:00:00.000Z"),
+    wait: async () => {},
+  });
+
+  assert.equal(fights, 1);
+  assert.equal(result.success, false);
+  assert.match(result.message, /无法确认进度/);
+  assert.match(result.message, /不自动重放/);
+});
+
 test("scheduled charm task uses its own layer selection and target counts", async () => {
   const calls = [];
   const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };

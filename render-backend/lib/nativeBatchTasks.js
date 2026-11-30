@@ -221,11 +221,29 @@ function pickArenaTargetId(targets) {
   );
 }
 
-function monthTarget(target) {
-  const now = new Date();
+function monthTarget(target, now = new Date()) {
   const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const day = now.getDate();
   return Math.min(target, Math.ceil((day / days) * target));
+}
+
+async function readArenaProgressWithRetry(
+  send,
+  { attempts = 3, wait = sleep } = {},
+) {
+  let lastError = null;
+  for (let index = 0; index < attempts; index += 1) {
+    try {
+      const activity = getActivity(await send("activity_get", {}, 10000));
+      const value = Number(activity?.myArenaInfo?.num);
+      if (Number.isFinite(value)) return value;
+      lastError = new Error("竞技场进度响应缺少 myArenaInfo.num");
+    } catch (error) {
+      lastError = error;
+    }
+    if (index < attempts - 1) await wait(500);
+  }
+  throw lastError || new Error("无法读取竞技场进度");
 }
 
 function createTokenStore(client, token) {
@@ -925,49 +943,115 @@ async function runTopUpFish(client, token, task) {
   };
 }
 
-async function runTopUpArena(client, token, task) {
+async function runTopUpArena(
+  client,
+  token,
+  task,
+  { now = () => new Date(), wait = sleep } = {},
+) {
   const { send } = createRunner(client, token, task);
   const settings = accountSettings(token);
-  const activity = getActivity(await send("activity_get", {}, 10000));
-  const current = Number(activity?.myArenaInfo?.num || 0);
-  const target = monthTarget(ARENA_TARGET);
-  let needed = Math.max(0, target - current);
-  if (needed <= 0) {
+  const currentTime = new Date(now());
+  const target = monthTarget(ARENA_TARGET, currentTime);
+  let current = await readArenaProgressWithRetry(send, { wait });
+  const initialNeeded = Math.max(0, target - current);
+  if (initialNeeded <= 0) {
     return {
       cmd: "batchTopUpArena",
       success: true,
-      message: `竞技场进度 ${current}/${ARENA_TARGET}，当前已达标`,
+      message: `竞技场进度 ${current}/${target}，当前已达标`,
     };
   }
   const formation = await switchFormation(
     client,
     numberOption(settings, "arenaFormation", 1, { min: 1, max: 6 }),
   );
-  let fought = 0;
+  let attempts = 0;
+  let batches = 0;
+  let stopReason = "";
+  const maxAttempts = initialNeeded;
   try {
     await send("arena_startarea", {}, 6000).catch(() => {});
-    while (needed > 0 && fought < 100) {
+    while (current < target && attempts < maxAttempts) {
       const role = getRole(await send("role_getroleinfo", {}, 10000));
       const tickets = Number(role?.items?.[1007]?.quantity || 0);
-      if (tickets <= 0) break;
-      const targets = await send("arena_getareatarget", {}, 8000).catch(
-        () => null,
+      if (tickets <= 0) {
+        stopReason = "门票不足";
+        break;
+      }
+
+      const remaining = target - current;
+      const batchFights = Math.min(
+        Math.ceil(remaining / 2),
+        tickets,
+        maxAttempts - attempts,
       );
-      const targetId = pickArenaTargetId(targets);
-      if (!targetId) break;
-      await send("fight_startareaarena", { targetId }, 15000);
-      fought += 1;
-      needed -= 2;
-      await sleep(500);
+      if (batchFights <= 0) break;
+
+      const beforeBatch = current;
+      let batchError = null;
+      let fightsInBatch = 0;
+      batches += 1;
+      for (let index = 0; index < batchFights; index += 1) {
+        const targets = await send("arena_getareatarget", {}, 8000).catch(
+          () => null,
+        );
+        const targetId = pickArenaTargetId(targets);
+        if (!targetId) {
+          stopReason = "没有可用的竞技场目标";
+          break;
+        }
+
+        attempts += 1;
+        try {
+          await send("fight_startareaarena", { targetId }, 15000);
+          fightsInBatch += 1;
+        } catch (error) {
+          batchError = error;
+          stopReason = `战斗请求异常：${error.message}`;
+          break;
+        }
+      }
+
+      if (fightsInBatch <= 0) break;
+      await wait(500);
+      try {
+        current = await readArenaProgressWithRetry(send, { wait });
+      } catch (error) {
+        return {
+          cmd: "batchTopUpArena",
+          success: false,
+          status: "warning",
+          message: `竞技场战斗后无法确认进度，不自动重放：${error.message}`,
+        };
+      }
+      if (current <= beforeBatch && current < target) {
+        return {
+          cmd: "batchTopUpArena",
+          success: false,
+          status: "warning",
+          message: `竞技场战斗后进度未增加，停止补图，当前 ${current}/${target}`,
+        };
+      }
+      if (batchError && current < target) {
+        return {
+          cmd: "batchTopUpArena",
+          success: false,
+          status: "warning",
+          message: `竞技场补图在战斗异常后停止，当前 ${current}/${target}；${stopReason}`,
+        };
+      }
     }
-    const finalActivity = getActivity(await send("activity_get", {}, 10000));
-    const finalCount = Number(
-      finalActivity?.myArenaInfo?.num || current + fought * 2,
-    );
+    const success = current >= target;
     return {
       cmd: "batchTopUpArena",
-      success: true,
-      message: `竞技场补齐战斗 ${fought} 次，进度 ${finalCount}/${ARENA_TARGET}`,
+      success,
+      status: success ? "success" : "warning",
+      message: success
+        ? `竞技场补齐完成：${batches} 批 / 战斗 ${attempts} 次，进度 ${current}/${target}`
+        : `竞技场未补齐：${batches} 批 / 战斗 ${attempts} 次，进度 ${current}/${target}${
+            stopReason ? `；${stopReason}` : ""
+          }`,
     };
   } finally {
     await restoreFormation(client, formation);
@@ -2103,7 +2187,12 @@ export async function runNativeBatchTask(key, client, context) {
     case "batchTopUpFish":
       return [await runTopUpFish(client, token, task)];
     case "batchTopUpArena":
-      return [await runTopUpArena(client, token, task)];
+      return [
+        await runTopUpArena(client, token, task, {
+          now: context.now,
+          wait: context.wait,
+        }),
+      ];
     case "batchClaimFreeEnergy":
       return [await runFreeEnergy(client, token, task)];
     case "skinChallenge":

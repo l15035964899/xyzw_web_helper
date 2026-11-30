@@ -81,3 +81,10 @@ test("monthly war guess follows the Apex final-day schedule", () => {
     /getFourthSundayOfMonth|第四个周日|00:00-19:55/,
   );
 });
+
+test("monthly top-up UI marks month-end tasks and browser arena failures", () => {
+  assert.match(batchDaily, /v-if="isMonthEndTopUpTask\(task\)"/);
+  assert.match(batchDaily, /仅月末/);
+  assert.match(tasksArena, /const safetyMaxFights = ARENA_TARGET/);
+  assert.match(tasksArena, /reachedTarget \? "completed" : "failed"/);
+});
