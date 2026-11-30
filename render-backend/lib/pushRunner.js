@@ -1,3 +1,4 @@
+import { extractLastLoginTimestamp, generateRandomSeed } from "./randomSeed.js";
 import { verifyTokenRoleIdentity } from "./roleIdentity.js";
 
 const KNOWLEDGE_COIN_ITEM_ID = 1024;
@@ -43,6 +44,57 @@ function responseBody(response) {
     return response._data;
   }
   return response || {};
+}
+
+function describeProtocolValue(value, depth = 0) {
+  if (value === null) return { type: "null" };
+  if (value === undefined) return { type: "undefined" };
+  if (value instanceof Uint8Array) {
+    return { type: "Uint8Array", length: value.length };
+  }
+  if (value instanceof Map) {
+    return {
+      type: "Map",
+      size: value.size,
+      keys: [...value.keys()].slice(0, 30).map(String),
+    };
+  }
+  if (Array.isArray(value)) {
+    return { type: "Array", length: value.length };
+  }
+  if (typeof value !== "object") return { type: typeof value };
+  const keys = Object.keys(value).slice(0, 30);
+  const safePrimitive = (key) => {
+    if (
+      !/^(?:code|currLevel|isWin|levelId|message|msg|nextLevel|nextTime|success)$/i.test(
+        key,
+      )
+    ) {
+      return null;
+    }
+    const field = value[key];
+    if (field === null) return null;
+    if (typeof field === "string") return field.slice(0, 200);
+    if (typeof field === "number" || typeof field === "boolean") {
+      return field;
+    }
+    return null;
+  };
+  return {
+    type: "Object",
+    keys,
+    children:
+      depth < 1
+        ? Object.fromEntries(
+            keys.flatMap((key) => {
+              const primitive = safePrimitive(key);
+              if (primitive !== null) return [[key, primitive]];
+              if (!/^(?:body|data|role|result)$/i.test(key)) return [];
+              return [[key, describeProtocolValue(value[key], depth + 1)]];
+            }),
+          )
+        : undefined,
+  };
 }
 
 function responseRole(response) {
@@ -139,6 +191,12 @@ function isBattleVersionError(error) {
   return Number(error?.code) === 200750;
 }
 
+function isAmbiguousSettlementError(error) {
+  return (
+    Number(error?.code) === 200020 || error?.code === "PUSH_SETTLEMENT_UNKNOWN"
+  );
+}
+
 /**
  * Run one account for a bounded number of battles so the session manager can
  * rotate accounts through a concurrency slot without monopolising it forever.
@@ -178,6 +236,8 @@ export class PushRunner {
     this.signal = signal;
     this.client = null;
     this.identity = null;
+    this.lastRandomSeedSource = null;
+    this.lastRandomSeed = null;
   }
 
   async run() {
@@ -320,7 +380,28 @@ export class PushRunner {
       );
       this.identity = verifyTokenRoleIdentity(this.token, response);
     }
+    this._syncRandomSeed(response);
     return response;
+  }
+
+  _syncRandomSeed(response) {
+    const body = responseBody(response);
+    const lastLoginTime = extractLastLoginTimestamp(body);
+    if (
+      !lastLoginTime ||
+      this.lastRandomSeedSource === lastLoginTime ||
+      !this.client?.connected
+    ) {
+      return;
+    }
+    const seed = generateRandomSeed(lastLoginTime);
+    this.client.send("system_custom", {
+      key: "randomSeed",
+      value: seed,
+    });
+    this.lastRandomSeedSource = lastLoginTime;
+    this.lastRandomSeed = seed;
+    this.log(`同步随机种子 ${seed}`, "info");
   }
 
   async _initializeBattleVersion() {
@@ -336,6 +417,21 @@ export class PushRunner {
       this.state.battleVersion =
         responseBody(response).battleData?.version ?? null;
     }
+    // Mirror the browser bootstrap: refresh role data after obtaining the
+    // battle version, then issue one settlement probe before the timed loop.
+    const roleInfo = await this.client.sendWithPromise(
+      "role_getroleinfo",
+      {},
+      10_000,
+    );
+    this._applyRoleInfo(roleInfo);
+    this._syncRandomSeed(roleInfo);
+    try {
+      await this.client.sendWithPromise("fight_level", {}, 10_000);
+      this.log("关卡启动探测完成", "info");
+    } catch (error) {
+      this.log(`关卡启动探测失败：${error.message}`, "warning");
+    }
     this.state.status = "idle";
     this.onState({ force: true });
   }
@@ -345,6 +441,7 @@ export class PushRunner {
     const battleTime = await this._calculateBattleTime();
     this.state.status = "fighting";
     this.state.battleTime = battleTime;
+    this.state.battleDurationSeconds = battleTime;
     this.state.battleStartedAt = new Date(this.now()).toISOString();
     this.state.battles += 1;
     this.onState({ force: true });
@@ -472,7 +569,11 @@ export class PushRunner {
         } catch (refreshError) {
           this.log(`重新获取战斗版本失败：${refreshError.message}`, "warning");
         }
-      } else if (!isConnectionError(error) && !isBattleVersionError(error)) {
+      } else if (
+        !isConnectionError(error) &&
+        !isBattleVersionError(error) &&
+        !isAmbiguousSettlementError(error)
+      ) {
         return this._recordLoss(error);
       }
       return this._reconcileSettlement(beforeLevel, error);
@@ -491,6 +592,18 @@ export class PushRunner {
     if (nextLevel != null && nextLevel > beforeLevel) {
       return this._recordWin(nextLevel, bossName);
     }
+    if (nextLevel != null && nextLevel === beforeLevel) {
+      return this._recordLoss(
+        body.msg || body.message || `未通过当前关卡，关卡仍为 ${beforeLevel}`,
+      );
+    }
+    this.log(
+      `结算响应结构无法识别：${JSON.stringify({
+        response: describeProtocolValue(response),
+        body: describeProtocolValue(body),
+      })}`,
+      "warning",
+    );
     throw createPushError(
       "PUSH_SETTLEMENT_UNKNOWN",
       "战斗结算响应没有明确结果",
@@ -534,6 +647,9 @@ export class PushRunner {
       `结算结果未知，先读取真实关卡，不重复发送 fight_level：${originalError.message}`,
       "warning",
     );
+    this.state.consecutiveErrors += 1;
+    this.state.lastError = String(originalError.message || originalError);
+    this.onState({ force: true });
     let lastError = originalError;
     for (let attempt = 0; attempt < SETTLEMENT_RECONCILE_DELAYS_MS.length;) {
       await sleepWithSignal(
@@ -551,6 +667,7 @@ export class PushRunner {
           10_000,
         );
         this._applyRoleInfo(response);
+        this._syncRandomSeed(response);
         if (this.state.level > beforeLevel) {
           this.log(
             `读取到关卡从 ${beforeLevel} 推进到 ${this.state.level}，按胜利结算`,
@@ -577,8 +694,7 @@ export class PushRunner {
       }
     }
     this.state.lastError = `结算结果未知：${lastError?.message || "无法确认"}`;
-    this.state.status = "paused";
-    this.state.retries += 1;
+    this.state.status = "waiting";
     this.onState({ force: true });
     throw createPushError("PUSH_SETTLEMENT_UNKNOWN", this.state.lastError);
   }
@@ -594,6 +710,7 @@ export class PushRunner {
     );
     this.identity = verifyTokenRoleIdentity(this.token, response);
     this._applyRoleInfo(response);
+    this._syncRandomSeed(response);
     if (typeof this.client.ensureBattleVersion === "function") {
       await this.client.ensureBattleVersion();
     }

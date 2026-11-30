@@ -25,6 +25,12 @@ test("push state contains no credentials and survives normalization", () => {
     tokenIds: ["a", "b", "a"],
     accounts: {
       a: { tokenName: "账号-A", level: 123 },
+      b: {
+        tokenName: "账号-B",
+        status: "waiting-recovery",
+        recoveryAttempts: 2,
+        recoveryAt: "2026-11-30T10:00:00.000Z",
+      },
     },
     options: { maxConcurrent: 2 },
   });
@@ -35,6 +41,11 @@ test("push state contains no credentials and survives normalization", () => {
   assert.deepEqual(normalized.tokenIds, ["a", "b"]);
   assert.equal(normalized.taskId, "pushing:run-a");
   assert.equal(normalized.accounts.a.level, 123);
+  assert.equal(normalized.accounts.a.battleDurationSeconds, 0);
+  assert.equal(normalized.accounts.a.recoveryAttempts, 0);
+  assert.equal(normalized.accounts.b.status, "waiting-recovery");
+  assert.equal(normalized.accounts.b.recoveryAttempts, 2);
+  assert.equal(normalized.accounts.b.recoveryAt, "2026-11-30T10:00:00.000Z");
   assert.equal(normalized.accounts.a.roleToken, undefined);
   assert.equal(normalized.accounts.a.sessId, undefined);
   assert.equal(isActivePushStatus(normalized.status), true);

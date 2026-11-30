@@ -16,6 +16,8 @@ const ACCOUNT_BATCH_SIZE = 5;
 const PERSIST_INTERVAL_MS = 5_000;
 const IDLE_POLL_MS = 750;
 const TASK_WAIT_POLL_MS = 1_000;
+const RECOVERY_BASE_DELAY_MS = 30_000;
+const RECOVERY_MAX_DELAY_MS = 5 * 60_000;
 
 function abortError(message = "推图会话已停止") {
   const error = new Error(message);
@@ -42,6 +44,22 @@ function abortableSleep(sleep, ms, signal) {
       (error) => finish(error),
     );
   });
+}
+
+function isAbortLikeError(error) {
+  return (
+    error?.name === "AbortError" ||
+    error?.code === "PUSH_FORCE_STOP" ||
+    error?.code === "LOCK_ABORTED"
+  );
+}
+
+function recoveryDelayMs(attempts) {
+  const exponent = Math.min(Math.max(0, attempts - 1), 10);
+  return Math.min(
+    RECOVERY_MAX_DELAY_MS,
+    RECOVERY_BASE_DELAY_MS * 2 ** exponent,
+  );
 }
 
 function normalizeType(type) {
@@ -99,9 +117,13 @@ export class PushSessionManager {
         state.stopRequested = false;
         state.pauseReason = "";
         for (const account of Object.values(state.accounts)) {
-          if (
-            !["paused", "failed", "waiting-relogin"].includes(account.status)
-          ) {
+          const keepRecoveryWait = [
+            "waiting-relogin",
+            "waiting-recovery",
+          ].includes(account.status);
+          const keepConfiguredPause =
+            account.status === "paused" && !state.options.autoContinue;
+          if (!keepRecoveryWait && !keepConfiguredPause) {
             account.status = "queued";
           }
           account.battleTime = 0;
@@ -316,6 +338,7 @@ export class PushSessionManager {
         record.state.status = "failed";
         record.state.pauseReason = "";
         record.state.stopReason = String(error?.message || error);
+        record.state.lastError = record.state.stopReason;
         record.state.stoppedAt = new Date(this.now()).toISOString();
         await this._persist(record, true);
         await this._log(record, {
@@ -334,65 +357,109 @@ export class PushSessionManager {
     record.state.status = "running";
     record.state.startedAt =
       record.state.startedAt || new Date(this.now()).toISOString();
-    await this._persist(record, true);
+    try {
+      await this._persist(record, true);
+    } catch (error) {
+      if (
+        record.runtime.stopRequested ||
+        !(await this._recoverSessionLoop(record, error, "状态保存失败"))
+      ) {
+        return;
+      }
+    }
 
     while (!record.runtime.stopRequested) {
-      const leasesReady = await this._ensureRequiredLeases(record);
-      if (!leasesReady && !record.runtime.stopRequested) {
+      try {
+        const leasesReady = await this._ensureRequiredLeases(record);
+        if (!leasesReady && !record.runtime.stopRequested) {
+          this._releaseAllLeases(record);
+          if (record.runtime.pauseReasons.has("scheduled-task")) {
+            await this._waitForScheduledTasks(record);
+            record.runtime.pauseReasons.delete("scheduled-task");
+            record.state.pauseReason = "";
+            continue;
+          }
+          if (record.runtime.pauseReasons.has("manual-torch")) {
+            await this._performPendingTorch(record);
+            record.runtime.pauseReasons.delete("manual-torch");
+            record.state.pauseReason = "";
+            continue;
+          }
+          await abortableSleep(
+            this.sleep,
+            TASK_WAIT_POLL_MS,
+            record.runtime.controller.signal,
+          );
+          continue;
+        }
+        const outcome = await this._runWorkerPool(record);
         this._releaseAllLeases(record);
+        if (record.runtime.stopRequested) return;
+
         if (record.runtime.pauseReasons.has("scheduled-task")) {
           await this._waitForScheduledTasks(record);
           record.runtime.pauseReasons.delete("scheduled-task");
           record.state.pauseReason = "";
+          record.state.status = "running";
+          await this._persist(record, true);
           continue;
         }
+
         if (record.runtime.pauseReasons.has("manual-torch")) {
           await this._performPendingTorch(record);
           record.runtime.pauseReasons.delete("manual-torch");
           record.state.pauseReason = "";
+          record.state.status = "running";
+          await this._persist(record, true);
           continue;
         }
-        await abortableSleep(
-          this.sleep,
-          TASK_WAIT_POLL_MS,
-          record.runtime.controller.signal,
-        );
-        continue;
-      }
-      const outcome = await this._runWorkerPool(record);
-      this._releaseAllLeases(record);
-      if (record.runtime.stopRequested) break;
 
-      if (record.runtime.pauseReasons.has("scheduled-task")) {
-        await this._waitForScheduledTasks(record);
-        record.runtime.pauseReasons.delete("scheduled-task");
-        record.state.pauseReason = "";
-        record.state.status = "running";
-        await this._persist(record, true);
-        continue;
-      }
-
-      if (record.runtime.pauseReasons.has("manual-torch")) {
-        await this._performPendingTorch(record);
-        record.runtime.pauseReasons.delete("manual-torch");
-        record.state.pauseReason = "";
-        record.state.status = "running";
-        await this._persist(record, true);
-        continue;
-      }
-
-      if (outcome.exhausted) {
-        record.state.status = "paused";
-        record.state.pauseReason = "所有账号均已暂停";
-        await this._persist(record, true);
-        await this._log(record, {
-          level: "warning",
-          taskType: "pushingSession",
-          message: "所有账号均已暂停，推图会话保留状态等待人工处理",
-        });
-        break;
+        if (outcome.exhausted) {
+          record.state.status = "paused";
+          record.state.pauseReason = "所有账号均已暂停";
+          await this._persist(record, true);
+          await this._log(record, {
+            level: "warning",
+            taskType: "pushingSession",
+            message: "所有账号均已按配置暂停；恢复自动继续后会重新进入调度",
+          });
+          return;
+        }
+      } catch (error) {
+        if (
+          record.runtime.stopRequested ||
+          isAbortLikeError(error) ||
+          record.runtime.controller.signal.aborted ||
+          !(await this._recoverSessionLoop(record, error, "推图调度异常"))
+        ) {
+          return;
+        }
       }
     }
+  }
+
+  async _recoverSessionLoop(record, error, label) {
+    this._releaseAllLeases(record);
+    record.state.status = "running";
+    record.state.pauseReason = "automatic-recovery";
+    record.state.lastError = `${label}：${error.message || error}`;
+    await this._persist(record, true).catch(() => {});
+    await this._log(record, {
+      level: "error",
+      taskType: "pushingSession",
+      message: `${record.state.lastError}；30 秒后自动重试`,
+    });
+    try {
+      await abortableSleep(
+        this.sleep,
+        RECOVERY_BASE_DELAY_MS,
+        record.runtime.controller.signal,
+      );
+    } catch {
+      return false;
+    }
+    record.state.pauseReason = "";
+    return true;
   }
 
   async _ensureRequiredLeases(record) {
@@ -440,7 +507,11 @@ export class PushSessionManager {
       }
       if (account.status === "waiting-relogin") {
         const due = new Date(account.reloginAt || 0).getTime();
-        return Number.isFinite(due) && due <= current;
+        return !account.reloginAt || (Number.isFinite(due) && due <= current);
+      }
+      if (account.status === "waiting-recovery") {
+        const due = new Date(account.recoveryAt || 0).getTime();
+        return !account.recoveryAt || (Number.isFinite(due) && due <= current);
       }
       return true;
     });
@@ -470,27 +541,52 @@ export class PushSessionManager {
 
   async _workerLoop(record) {
     while (!record.runtime.stopRequested) {
-      if (this._detectScheduledWait(record)) return false;
-      if (this._currentPauseReason(record)) return false;
-      const account = await this._claimAccount(record);
-      if (!account) {
-        if (!this._hasPotentialAccount(record)) return true;
-        try {
+      try {
+        if (this._detectScheduledWait(record)) return false;
+        if (this._currentPauseReason(record)) return false;
+        const account = await this._claimAccount(record);
+        if (!account) {
+          if (!this._hasPotentialAccount(record)) return true;
           await abortableSleep(
             this.sleep,
             IDLE_POLL_MS,
             record.runtime.controller.signal,
           );
+          continue;
+        }
+
+        try {
+          await this._runAccountJob(record, account);
+        } finally {
+          record.runtime.claimedAccounts.delete(account.tokenId);
+        }
+      } catch (error) {
+        if (
+          record.runtime.stopRequested ||
+          isAbortLikeError(error) ||
+          record.runtime.controller.signal.aborted
+        ) {
+          return false;
+        }
+        this._releaseAllLeases(record);
+        record.state.status = "running";
+        record.state.pauseReason = "automatic-recovery";
+        record.state.lastError = `账号调度自动恢复：${error.message || error}`;
+        await this._log(record, {
+          level: "error",
+          taskType: "pushingAccount",
+          message: `${record.state.lastError}；30 秒后自动重试`,
+        });
+        try {
+          await abortableSleep(
+            this.sleep,
+            RECOVERY_BASE_DELAY_MS,
+            record.runtime.controller.signal,
+          );
         } catch {
           return false;
         }
-        continue;
-      }
-
-      try {
-        await this._runAccountJob(record, account);
-      } finally {
-        record.runtime.claimedAccounts.delete(account.tokenId);
+        record.state.pauseReason = "";
       }
     }
     return false;
@@ -511,6 +607,12 @@ export class PushSessionManager {
         if (
           account.status === "waiting-relogin" &&
           new Date(account.reloginAt || 0).getTime() > current
+        ) {
+          return false;
+        }
+        if (
+          account.status === "waiting-recovery" &&
+          new Date(account.recoveryAt || 0).getTime() > current
         ) {
           return false;
         }
@@ -566,62 +668,64 @@ export class PushSessionManager {
 
   async _runAccountJob(record, account) {
     const tokenId = account.tokenId;
-    if (record.runtime.stopRequested) return;
-    await this._refreshToken(tokenId);
-    let token = await this.dataStore.getToken(tokenId);
-    if (!token?.enabled) {
-      this._setAccountPaused(record, account, "账号不存在或已停用");
-      return;
-    }
-    if (
-      this.tokenRefreshManager &&
-      tokenNeedsRefresh(token, this.now()) &&
-      !(await this.dataStore.getTokenRefreshCredential?.(tokenId))?.bin
-    ) {
-      this._setAccountPaused(record, account, "缺少 BIN 自动刷新凭据");
-      return;
-    }
-
-    account.status = "connecting";
-    account.updatedAt = new Date(this.now()).toISOString();
-    account.lastRunAt = account.updatedAt;
-    this._schedulePersist(record);
-    const runner = new PushRunner({
-      token,
-      options: record.state.options,
-      state: account,
-      createClient: this.createClient,
-      repairToken: this.repairToken
-        ? async (currentToken) => {
-            const repaired = await this.repairToken(currentToken);
-            token = repaired;
-            return repaired;
-          }
-        : null,
-      onState: ({ force = false } = {}) => {
-        account.updatedAt = new Date(this.now()).toISOString();
-        this._schedulePersist(record, force);
-      },
-      onCheckpoint: ({ force = false } = {}) => {
-        this._schedulePersist(record, force);
-      },
-      log: (message, type = "info") => {
-        void this._log(record, {
-          level: normalizeType(type),
-          taskType: type === "success" ? "pushingBattle" : "pushingAccount",
-          tokenId,
-          tokenName: account.tokenName,
-          message,
-        });
-      },
-      shouldPause: () => this._detectScheduledWait(record),
-      signal: record.runtime.controller.signal,
-      sleep: this.sleep,
-      now: this.now,
-      maxBattles: this.accountBatchSize,
-    });
-    record.runtime.runners.set(tokenId, runner);
+    let runner = null;
+    let token = null;
     try {
+      if (record.runtime.stopRequested) return;
+      await this._refreshToken(tokenId);
+      token = await this.dataStore.getToken(tokenId);
+      if (!token?.enabled) {
+        this._scheduleAccountRecovery(record, account, "账号不存在或已停用");
+        return;
+      }
+      if (
+        this.tokenRefreshManager &&
+        tokenNeedsRefresh(token, this.now()) &&
+        !(await this.dataStore.getTokenRefreshCredential?.(tokenId))?.bin
+      ) {
+        this._scheduleAccountRecovery(record, account, "缺少 BIN 自动刷新凭据");
+        return;
+      }
+
+      account.status = "connecting";
+      account.updatedAt = new Date(this.now()).toISOString();
+      account.lastRunAt = account.updatedAt;
+      this._schedulePersist(record);
+      runner = new PushRunner({
+        token,
+        options: record.state.options,
+        state: account,
+        createClient: this.createClient,
+        repairToken: this.repairToken
+          ? async (currentToken) => {
+              const repaired = await this.repairToken(currentToken);
+              token = repaired;
+              return repaired;
+            }
+          : null,
+        onState: ({ force = false } = {}) => {
+          account.updatedAt = new Date(this.now()).toISOString();
+          this._schedulePersist(record, force);
+        },
+        onCheckpoint: ({ force = false } = {}) => {
+          this._schedulePersist(record, force);
+        },
+        log: (message, type = "info") => {
+          void this._log(record, {
+            level: normalizeType(type),
+            taskType: type === "success" ? "pushingBattle" : "pushingAccount",
+            tokenId,
+            tokenName: account.tokenName,
+            message,
+          });
+        },
+        shouldPause: () => this._detectScheduledWait(record),
+        signal: record.runtime.controller.signal,
+        sleep: this.sleep,
+        now: this.now,
+        maxBattles: this.accountBatchSize,
+      });
+      record.runtime.runners.set(tokenId, runner);
       const result = await runner.run();
       if (result.reason === "auto-continue-disabled") {
         this._releaseLease(record, tokenId);
@@ -637,6 +741,7 @@ export class PushSessionManager {
         });
         return;
       }
+      this._clearAccountRecovery(account);
       account.status = "idle";
       account.lastRunAt = new Date(this.now()).toISOString();
       account.lastError = "";
@@ -651,13 +756,14 @@ export class PushSessionManager {
     } catch (error) {
       if (
         record.runtime.stopRequested ||
-        error?.code === "PUSH_FORCE_STOP" ||
-        error?.name === "AbortError"
+        isAbortLikeError(error) ||
+        record.runtime.controller.signal.aborted
       ) {
         return;
       }
       if (isPushKickError(error)) {
         this._releaseLease(record, tokenId);
+        this._clearAccountRecovery(account);
         const kickedAt = new Date(this.now()).toISOString();
         const reloginAt = new Date(
           this.now() + record.state.options.kickReloginDelayMinutes * 60 * 1000,
@@ -679,35 +785,40 @@ export class PushSessionManager {
         });
         return;
       }
-      this._releaseLease(record, tokenId);
-      account.status = "paused";
-      account.lastError = String(error.message || error);
-      this._schedulePersist(record, true);
-      await this._log(record, {
-        level: "error",
-        taskType: "pushingAccount",
-        tokenId,
-        tokenName: account.tokenName,
-        message: `账号推图暂停：${account.lastError}`,
-      });
+      this._scheduleAccountRecovery(record, account, error);
     } finally {
-      runner.disconnect();
-      record.runtime.runners.delete(tokenId);
+      if (runner) {
+        runner.disconnect();
+        record.runtime.runners.delete(tokenId);
+      }
     }
   }
 
-  _setAccountPaused(record, account, message) {
-    account.status = "paused";
-    account.lastError = message;
+  _scheduleAccountRecovery(record, account, error) {
     this._releaseLease(record, account.tokenId);
+    account.recoveryAttempts += 1;
+    const delayMs = recoveryDelayMs(account.recoveryAttempts);
+    account.status = "waiting-recovery";
+    account.recoveryAt = new Date(this.now() + delayMs).toISOString();
+    account.lastError = String(error?.message || error || "未知错误");
+    account.battleTime = 0;
+    account.battleStartedAt = null;
+    if (error?.code === "PUSH_RETRY_LIMIT") {
+      account.retries = 0;
+    }
     this._schedulePersist(record, true);
     void this._log(record, {
-      level: "error",
+      level: "warning",
       taskType: "pushingAccount",
       tokenId: account.tokenId,
       tokenName: account.tokenName,
-      message: `账号推图暂停：${message}`,
+      message: `账号推图异常：${account.lastError}；将在 ${Math.ceil(delayMs / 1000)} 秒后进行第 ${account.recoveryAttempts} 次自动恢复`,
     });
+  }
+
+  _clearAccountRecovery(account) {
+    account.recoveryAttempts = 0;
+    account.recoveryAt = null;
   }
 
   _refreshToken(tokenId) {
@@ -718,7 +829,6 @@ export class PushSessionManager {
   }
 
   _hasPotentialAccount(record) {
-    const current = this.now();
     return record.state.tokenIds.some((tokenId) => {
       const account = record.state.accounts[tokenId];
       if (
@@ -726,9 +836,6 @@ export class PushSessionManager {
         ["paused", "failed", "stopped"].includes(account.status)
       ) {
         return false;
-      }
-      if (account.status === "waiting-relogin") {
-        return new Date(account.reloginAt || 0).getTime() > current;
       }
       return true;
     });

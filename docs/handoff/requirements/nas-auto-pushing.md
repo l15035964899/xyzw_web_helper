@@ -1,7 +1,7 @@
 # NAS 原生自动推图设计
 
-> 状态：已实现并部署，单账号在线运行通过；关闭浏览器和重启恢复待专项验收
-> 当前镜像：`ghcr.io/l15035964899/xyzw-nas-all:05b2ab6-nas-pushing-20261127-r1`
+> 状态：已实现并部署；r4 验证 `200020`、r5 验证进度条、r6 验证同关卡结算、r7 实现无人值守自动恢复
+> 当前镜像：`ghcr.io/l15035964899/xyzw-nas-all:7dbcc8e-unattended-20261130-r1`
 > 目标：浏览器关闭后，由 NAS 持续自动推主线关卡
 > 相关 PR：https://github.com/w1249178256/xyzw_web_helper/pull/445
 
@@ -147,6 +147,8 @@ onAvailabilityChange(callback)
   stoppedAt: "ISO|null",
   stopReason: "",
   stopRequested: false,
+  pauseReason: "",
+  lastError: "",
   options: {
     maxConcurrent: 1,
     maxRetries: 999999,
@@ -169,7 +171,7 @@ onAvailabilityChange(callback)
 {
   tokenId,
   tokenName,
-  status: "queued|connecting|idle|calculating|fighting|settling|waiting|waiting-scheduled-task|waiting-relogin|paused|stopped|failed",
+  status: "queued|connecting|idle|calculating|fighting|settling|waiting|waiting-scheduled-task|waiting-relogin|waiting-recovery|paused|stopped|failed",
   level: 0,
   bossName: "",
   battleVersion: null,
@@ -188,6 +190,8 @@ onAvailabilityChange(callback)
   kickedAt: null,
   reloginAt: null,
   kickCount: 0,
+  recoveryAttempts: 0,
+  recoveryAt: null,
   lastHeartbeatAt: null,
   updatedAt: "ISO"
 }
@@ -254,6 +258,8 @@ system_hangupupgraderesp -> system_hangupupgrade
 实际实现必须以协议测试为准，不能凭猜测覆盖现有字段。
 
 `fight_level` 属于 `BATTLE_VERSION_COMMANDS`，由 `GameClient` 自动读取并注入当前 `battleVersion`。遇到 `200750` 时清空缓存版本并重新读取。
+`fight_level` 必须与浏览器一致使用 raw body，不能让 NAS 对请求体执行 BON 编码；心跳 body 统一为 `{}`。角色信息返回后还必须从 `last:login:time` 计算并发送 `system_custom(randomSeed)`。
+启动阶段还需与浏览器一致：拿到 `fight_startlevel` 版本后重新读取角色，并先发送一次 `fight_level` 探测，建立 BOSS/关卡上下文，再进入正式 `fight_calcleveltime`。
 
 ## 10. 单账号状态机
 
@@ -273,7 +279,7 @@ settling
   ├─ 失败 → waiting → calculating
   ├─ 定时任务触发 → waiting-scheduled-task → queued
   ├─ 被顶号 → waiting-relogin → queued
-  └─ 无法恢复 → paused / failed
+  └─ 可恢复异常 → waiting-recovery → queued
 ```
 
 ### 10.1 启动
@@ -302,6 +308,11 @@ fight_calcleveltime
 
 规则：
 
+- `battleTime` 不由前端或 NAS 本地计算，而是 `fight_calcleveltime` 返回的服务器预计值。
+- 浏览器模式和 NAS 模式都把该值按秒处理，并固定等待完整倒计时后才发送 `fight_level`。
+- 自动化没有监听实际战斗提前结束，也没有复现手动操作中的加速、连续操作或快捷结算流程。
+- 因此“预计 N 秒”当前表示自动化计划等待 N 秒，不等于玩家手动完成同一关的实际耗时。
+- `battleTime` 的协议语义和单位仍需用一次手动推关抓包确认；在确认前不能凭手动体感直接改单位。
 - `battleTime <= 0` 不进入结算，记录 warning 后重试。
 - `battleTime` 超过上限时拒绝执行，避免计时异常占用数小时。
 - 等待期间由 `GameClient` 自动发送心跳。
@@ -362,13 +373,15 @@ torchQuantity: 1
 ### 11.2 明确失败
 
 - 响应字段明确为失败。
+- 响应没有 `success/isWin`，但 `currLevel` 等于战斗前关卡。
 - 角色仍停留在原关卡且服务器返回业务失败码。
 
 处理：
 
 - 增加败场和连续失败数。
 - 未达到上限时等待后继续。
-- 达到上限时暂停账号，不删除运行状态。
+- 达到上限时释放账号锁并进入 `waiting-recovery`。
+- 自动恢复后清零本轮连败计数，从服务器真实关卡继续下一轮。
 
 ### 11.3 结算超时或结果未知
 
@@ -376,10 +389,13 @@ torchQuantity: 1
 2. 等待 2～5 秒。
 3. 读取 `role_getroleinfo` 和当前关卡。
 4. 关卡增加：按胜利处理。
-5. 关卡不变：标记 `settlement-unknown`，再等待后读取一次。
-6. 连续判定未知达到 3 次：暂停账号并要求人工确认。
+5. 请求异常后的关卡不变：标记 `settlement-unknown`，再等待后读取一次。
+6. 连续判定未知达到 3 次：释放账号锁，进入 `waiting-recovery`。
+7. 恢复时重新连接并读取真实关卡，不补发失败的 `fight_level`。
 
 禁止把“请求超时”直接当作挑战失败并重复结算。
+如果正常结算响应明确携带与战前相同的 `currLevel`，应直接按真实失败处理，不能进入本节的
+超时核对流程。
 
 ## 12. 连接与 Token 恢复
 
@@ -389,14 +405,14 @@ torchQuantity: 1
 - 最多重连 5 次。
 - 退避间隔：3、5、10、20、30 秒。
 - 每次重连后重新校验真实角色。
-- 重连失败时账号进入 `paused`，会话继续保留。
+- 重连耗尽后账号进入 `waiting-recovery`，会话保持运行。
 
 ### 12.2 Token 临近过期
 
 - 每次新建连接前检查 Token 年龄。
 - 超过约 20 小时使用 BIN 自动刷新。
 - BIN 刷新后再次读取真实角色。
-- 缺少 BIN 时暂停该账号，错误为“缺少 BIN 自动刷新凭据”。
+- 缺少 BIN 或刷新失败时进入 `waiting-recovery`，定期重新检查凭据。
 
 ### 12.3 战斗版本失效
 
@@ -405,7 +421,7 @@ torchQuantity: 1
 - 清空 `GameClient.battleVersion`。
 - 调用 `fight_startlevel` 重新获取版本。
 - 同一场最多重试一次结算。
-- 再次失败则暂停账号。
+- 再次失败则进入 `waiting-recovery`，不重复结算。
 
 ### 12.4 被顶号后的重新登录
 
@@ -467,18 +483,29 @@ maxConcurrent
 - 如果停止发生在结算前，当前战斗标记为结果未知，不补发 `fight_level`。
 - 不等待当前战斗完成。
 
-### 14.2 暂停
+### 14.2 无人值守自动恢复
 
-以下情况使用 paused：
+以下情况不再等待人工处理，统一进入 `waiting-recovery`：
 
 - 连续未知结算。
 - 身份校验失败。
-- Token/BIN 无法修复。
+- Token/BIN 暂时无法修复。
 - 连接重试耗尽。
-- 单账号连续失败达到上限。
+- 计算战斗时间失败。
+- 单账号连续失败达到配置上限。
+- 调度器出现可恢复异常。
 
-暂停不删除状态，可从最后确认关卡继续。
-当前页面只提供会话级强制停止，没有独立的单账号暂停按钮。
+恢复规则：
+
+1. 立即释放该账号锁，允许定时任务优先执行。
+2. 首次等待 30 秒，后续按 60、120、240、300 秒指数退避，最长 5 分钟。
+3. 账号状态和 `recoveryAt` 持久化，页面显示“等待自动恢复”。
+4. 到期后重新刷新 Token、连接、校验角色并读取真实关卡。
+5. 达到连败上限只结束当前一轮，不终止会话；恢复后自动开始下一轮。
+6. 恢复成功后退避次数清零。
+7. `paused` 仅保留给显式关闭“自动继续”的配置，不再用于普通异常。
+
+当前页面仍只提供会话级强制停止，正常故障无需人工恢复。
 
 ### 14.3 定时任务自动暂停
 
@@ -503,10 +530,12 @@ NAS 启动顺序：
 - `running/queued/idle/calc/fight` 会话改为 `needs-reconcile`。
 - `waiting-scheduled-task` 保留等待标记，检查锁队列后恢复。
 - `waiting-relogin` 按持久化的 `reloginAt` 继续等待。
+- `waiting-recovery` 按持久化的 `recoveryAt` 继续等待，不立即重试。
+- 旧版本因普通错误进入 `paused` 的账号，在 `autoContinue=true` 时迁移为 `queued` 自动恢复。
 - 重新获取锁和 Token 后读取真实关卡。
 - 不直接根据本地保存的倒计时结算。
 - 容器重启时若原战斗已结束，按实际关卡校正胜场。
-- 结果无法确认时进入 paused，不盲目发送结算。
+- 结果无法确认时进入自动恢复，不盲目发送结算。
 - 处理 SIGTERM/SIGINT 时先强制保存推图状态，再退出进程。
 
 ## 16. API 设计
@@ -705,9 +734,9 @@ pushingLock
 - 下次重新登录时间 `reloginAt`。
 - 最后错误。
 
-当前已知显示问题：状态卡能显示剩余秒数，但进度条长期为 0。原因是服务端只持久化剩余
-`battleTime`，没有单独保存本场初始时长；前端轮询时把剩余时间同时当作总时长。该问题只影响
-展示，不影响战斗。修复方案已记录在
+进度条已修复。服务端在每场战斗开始时持久化 `battleDurationSeconds`，同时保留当前剩余时间
+`battleTime`；前端使用两者计算百分比。旧状态缺少本场总时长时会回退到 `battleTime`。r5
+已在真实会话中验证进度从 10.71% 增长到 28.57%，实现记录见
 [future-roadmap.md](future-roadmap.md#6-主线推关进度条显示)。
 
 浏览器页面卸载时：
@@ -787,9 +816,10 @@ NAS 模式点击“使用火把”时调用 NAS API，不直接建立浏览器�
 | `未连接` | 重连后继续 |
 | 请求超时 | 查询真实状态，禁止盲目重放写操作 |
 | `200750` | 重新读取 battleVersion |
-| 角色身份不一致 | 尝试 BIN 修复，失败后暂停 |
-| BIN 缺失 | 暂停账号，等待重新同步 |
-| 连续结算未知 | 暂停账号 |
+| 角色身份不一致 | 尝试 BIN 修复，失败后进入自动恢复 |
+| BIN 缺失 | 进入自动恢复并定期重新检查 |
+| 连续结算未知 | 释放锁，自动恢复后继续 |
+| 达到连败上限 | 自动开始下一轮，不终止会话 |
 | 账号锁长期被占用 | 保持 queued，显示等待任务 |
 | 自动任务需要推图账号 | 整个推图会话暂停，定时任务结束后自动恢复 |
 | 被顶号 | 按配置延迟重新登录，避免连续互踢 |
@@ -802,14 +832,16 @@ NAS 模式点击“使用火把”时调用 NAS API，不直接建立浏览器�
 - Run 启动、强制停止和容器恢复。
 - 单场胜利推进关卡。
 - 单场明确失败增加重试。
-- 连续失败达到上限后暂停。
+- 连续失败达到上限后自动开启下一轮。
 - `battleTime=0` 重试。
 - `200750` 重新获取版本。
 - `fight_level` 超时后通过关卡变化判定胜利。
 - `fight_level` 超时且关卡不变，不重复结算。
 - WebSocket 断开重连。
+- 临时计算错误、连接失败和调度异常自动退避恢复。
 - Token 到期自动刷新。
-- 缺少 BIN 暂停。
+- 缺少 BIN 进入自动恢复并定期重试。
+- 连续结算未知自动恢复且不重放 `fight_level`。
 - 被顶号后按配置延迟重新登录。
 - 连续被顶号不会立即高频重连。
 - 手动使用火把在安全边界暂停并恢复。
@@ -916,14 +948,17 @@ NAS 模式点击“使用火把”时调用 NAS API，不直接建立浏览器�
 - 定时任务出现时推图会自动暂停，任务结束后自动恢复。
 - 推图停止后账号锁、连接和状态正确释放。
 - 被顶号后按配置延迟重新登录。
+- 普通异常不需要人工处理，按 30 秒至 5 分钟退避后自动恢复。
+- 达到连败上限后自动开始下一轮。
 - 火把只能由用户手动使用，不接受自动消耗。
 - 任何异常都不会输出 Token、BIN 或会话凭据。
-- 当前 329 项 Web/服务端测试和 17 项桌面端测试全部通过。
+- 当前 375 项 Web/服务端测试和 17 项桌面端测试全部通过。
 
 ### 22.1 已知待优化
 
-- NAS 推图状态卡进度条未显示，详见后续路线第 6 节。
-- `fight_level` 返回 `200020` 时当前误记为真实战斗失败并重新开战；正确行为应是先核对真实关卡，无法确认后暂停，详见后续路线第 7 节。
+- NAS 推图进度条已修复并在 r5 完成真实会话验证，详见后续路线第 6 节。
+- `{nextTime, currLevel}` 同关卡响应已按真实失败修复，r6 已在部署容器内验证，详见后续路线第 7.1 节。
+- 第一、二次修复分别补齐 raw-body 和 randomSeed，但实机仍返回 `200020`；r3 曾暴露出结算响应结构未识别，r4 修正后真实验证第 7918 关胜利并进入 7919，测试会话随后手动停止，详见后续路线第 7 节。
 - 需要专项验证关闭浏览器 15 分钟后仍持续推图。
 - 需要专项验证 NAS 重启恢复和自动任务让锁。
 

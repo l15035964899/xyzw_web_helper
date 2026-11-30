@@ -121,7 +121,9 @@
       </div>
       <n-alert type="info" :bordered="false" class="nas-options-alert">
         推图由 NAS
-        持续执行，关闭浏览器不会停止。自动任务需要任一推图账号时，所有当前战斗结算后暂停并释放账号锁，任务结束后自动恢复。手动停止会立即断开连接。
+        持续执行，关闭浏览器不会停止。自动任务需要任一推图账号时，所有当前战斗结算后暂停并释放账号锁，任务结束后自动恢复。普通异常会按
+        30 秒至 5
+        分钟退避并自动重连；达到最大失败次数后自动开启下一轮。手动停止会立即断开连接。
       </n-alert>
     </n-card>
 
@@ -225,7 +227,7 @@
             <n-tag
               size="small"
               type="warning"
-              title="连续失败次数：自上次胜利起累计，达到最大失败次数后自动停止推图"
+              title="连续失败次数：自上次胜利起累计，达到最大失败次数后自动恢复并继续推图"
             >
               连败 {{ card.retries }}
             </n-tag>
@@ -514,6 +516,7 @@ const PUSH_ACCOUNT_STATUS_LABELS = {
   waiting: "等待",
   "waiting-scheduled-task": "让位自动任务",
   "waiting-relogin": "等待重新登录",
+  "waiting-recovery": "等待自动恢复",
   "waiting-manual-torch": "等待使用火把",
   paused: "已暂停",
   stopped: "已停止",
@@ -631,11 +634,12 @@ const nasCards = computed(() => {
       battles: account.battles || 0,
       retries: account.retries || 0,
       countdown: account.battleTime || 0,
-      totalTime: account.battleTime || 0,
+      totalTime: account.battleDurationSeconds || account.battleTime || 0,
       lastError: account.lastError || "",
       torchLabel: getNasTorchLabel(account),
       statusLabel: getPushAccountStatusLabel(account.status),
       reloginAt: account.reloginAt,
+      recoveryAt: account.recoveryAt,
     };
   });
 });
@@ -746,7 +750,9 @@ function getStatusClass(tokenId) {
     ) {
       return "status-yellow";
     }
-    if (status === "waiting-relogin") return "status-yellow";
+    if (["waiting-relogin", "waiting-recovery"].includes(status)) {
+      return "status-yellow";
+    }
     if (["paused", "failed"].includes(status)) return "status-red";
     return "status-gray";
   }

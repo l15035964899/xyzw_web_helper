@@ -250,30 +250,44 @@ POST /api/pushing/runs/:id/use-torch
 
 ## 6. 主线推关进度条显示
 
-状态：已记录，待优化。
+状态：已修复、已部署并通过真实会话验证（2026-11-30）。
 
-当前现象：
+修复前现象：
 
 - NAS 推图状态卡能显示“战斗剩余 Ns”，但进度条一直为空。
 - 浏览器模式进度条逻辑正常，问题只在 NAS 状态卡的数据模型。
 
-原因：
+根因：
 
 - 前端 NAS 卡片把接口返回的 `account.battleTime` 同时赋给 `countdown` 和 `totalTime`。
 - 服务端每次轮询只保存当前剩余时间，没有单独保存本场初始时长或预计结束时间。
 - `progressPercent = 1 - countdown / totalTime` 因此长期接近 `0`。
 
-后续方案：
+本次实现：
 
-1. 账号战斗开始时持久化 `battleDurationSeconds`。
-2. 同时保存 `battleStartedAt` 或 `battleEndsAt`。
-3. 状态 API 返回本场总时长和当前剩余时长。
-4. 前端使用真实总时长计算百分比，并在服务器重启恢复后按真实结束时间校正。
-5. 为进度 0%、中间值、完成和恢复场景补测试。
+1. `pushState.js` 新增并持久化 `battleDurationSeconds`。
+2. `PushRunner` 在每场战斗开始时把 `fight_calcleveltime` 返回的预计时长写入 `battleDurationSeconds`。
+3. 状态 API 同时返回本场总时长 `battleDurationSeconds` 和当前剩余时长 `battleTime`。
+4. 前端使用 `battleDurationSeconds` 作为分母、`battleTime` 作为剩余时间计算百分比。
+5. 旧状态缺少 `battleDurationSeconds` 时回退到 `battleTime`，保持兼容。
+6. 增加状态归一化、Runner 和前端映射测试。
+
+部署镜像：
+
+```text
+ghcr.io/l15035964899/xyzw-nas-all:7dbcc8e-progress-20261130-r1
+```
+
+真实验证：
+
+- 测试会话开始时本场总时长为 56 秒。
+- 第一次采样剩余 50 秒，进度 10.71%。
+- 10 秒后剩余 40 秒，进度 28.57%。
+- 百分比随 `battleTime` 递减持续增长，测试会话随后手动停止。
 
 ## 7. NAS 推图 `200020` 结算异常
 
-状态：已确认问题，待修复。
+状态：已修复并通过真实关卡验证（2026-11-30）。
 
 现场时间线：
 
@@ -285,7 +299,7 @@ POST /api/pushing/runs/:id/use-torch
 18:33:15 第三次开始第 7915 关，预计 455 秒
 ```
 
-当前错误处理：
+修复前错误处理：
 
 1. `GameClient` 把协议错误码 `200020` 转成带 `code=200020` 的异常。
 2. `PushRunner._settleBattle` 只把连接错误和 `200750` 当作“结算结果未知”。
@@ -293,22 +307,135 @@ POST /api/pushing/runs/:id/use-torch
 4. 日志被写成“战斗失败”，`losses` 和连续失败次数增加。
 5. 默认重试上限接近无限，等待 3 秒后重新打同一关。
 
+浏览器与 NAS 协议差异：
+
+- 浏览器 `CommandRegistry` 对 `fight_level` 单独注册为 `rawBody: true`。
+- 因此浏览器发送 `fight_level` 时，请求体是普通对象 `{ battleVersion }`。
+- NAS `GameClient` 修复前没有 raw-body 命令集合，所有命令都统一走 `bon.encode`，`fight_level` 请求体变成 BON 字节。
+- 浏览器推图功能首次实现提交 `5846f71` 时，专门为 `fight_level` 增加了 rawBody 参数；这是该命令独有的协议处理，强指向 NAS 请求体格式不一致。
+- NAS 心跳请求体是 `undefined`，浏览器是 `{}`；这是次要差异，需一并对齐验证。
+- 浏览器在每次收到 `role_getroleinfo` 后都会从 `last:login:time` 计算并发送 `system_custom(randomSeed)`；NAS 修复前没有同步这个随机种子。
+- 浏览器启动阶段还会额外发送一次 `fight_level` 用于读取 BOSS，NAS 没有这一步；该差异优先级低于请求体编码，但真实报文抓包时应一起确认。
+
+判断：
+
+- 浏览器正常、NAS 固定在同一关结算时返回 `200020`，且差异恰好落在 `fight_level` 请求体格式上。
+- 因此首要根因候选是 NAS 对 `fight_level` 错误地做了 BON 编码，不是关卡战力或倒计时。
+- 在抓取并对比两端实际发送报文前，结论保留为“高概率根因”，但应优先按 raw-body 对齐修复。
+- 第一次只修复 raw-body 后，实机仍在约 5 分钟战斗结束时返回 `200020`，说明还存在第二个会话差异；随后定位到缺失的 randomSeed 同步。
+- 补上 randomSeed 后第二次实机仍返回 `200020`；随后发现浏览器在启动阶段还会执行一次 `fight_startlevel → role_getroleinfo → fight_level` 探测，NAS 缺少该动作。
+
 结论：
 
 - 当前日志中的“战斗失败”不是服务器明确判定胜负，而是结算接口返回临时业务异常。
 - 没有读取 `role_getroleinfo` 确认真实关卡，存在误记败场和重复开始战斗的风险。
 - 每次重打约 7 分钟，错误分类不准确会让界面显示长期“连续失败”。
 
-后续修复原则：
+本次已实施：
 
-1. 只有 `fight_level` 明确返回 `success=false` / `isWin=false` 时记为真实失败。
-2. `200020`、连接超时、`200750` 和未知业务码都进入 `settlement-unknown` 核对。
-3. 不重复发送 `fight_level`；等待 2～5 秒后读取 `role_getroleinfo`。
-4. 关卡推进则按胜利处理；关卡未变则继续有限次核对。
-5. 连续无法确认时暂停账号，不自动重新开战。
-6. `200020` 计入 `consecutiveErrors`，不能计入 `losses` 和真实连续败场。
-7. 临时异常重试使用更长退避；达到阈值后保留状态，要求人工确认或稍后恢复。
-8. 增加协议测试，覆盖 `fight_level -> 200020 -> 关卡推进/未变/连接恢复`。
+1. 为 NAS `GameClient` 增加 raw-body 命令集合，先让 `fight_level` 与浏览器编码完全一致。
+2. 心跳 body 从 `undefined` 对齐为 `{}`。
+3. 只有 `fight_level` 明确返回 `success=false` / `isWin=false` 时记为真实失败。
+4. `200020` 进入 `settlement-unknown` 核对，不再记为真实战斗失败。
+5. 不重复发送 `fight_level`；等待 2～5 秒后读取 `role_getroleinfo`。
+6. 关卡推进则按胜利处理；关卡未变则继续有限次核对。
+7. 连续无法确认时暂停账号，不自动重新开战。
+8. `200020` 计入 `consecutiveErrors`，不能计入 `losses` 和真实连续败场。
+9. 增加协议测试，断言 `fight_level` 使用 raw body，其他命令仍使用 BON。
+10. 增加结算测试，覆盖 `fight_level -> 200020 -> 关卡推进/未变`。
+11. 为 NAS `GameClient` / `PushRunner` 增加 `randomSeed` 计算和同步。
+12. 在获取战斗版本后重新读取角色并执行一次 `fight_level` 启动探测，严格对齐浏览器启动序列。
+
+部署镜像：
+
+```text
+ghcr.io/l15035964899/xyzw-nas-all:7dbcc8e-nas-200020-20261130-r4
+```
+
+真实验证结果：
+
+- 测试账号：`安～-0-105554675`。
+- 第 7918 关正常完成，日志记录“胜利，当前关卡 7919”。
+- 未出现 `200020`，未增加败场或连续异常计数。
+- 为节省下一场时间，验证完成后手动停止会话。
+
+### 7.1 `{nextTime, currLevel}` 同关卡响应
+
+r5 部署后再次出现“结算响应结构无法识别”，实际报文为：
+
+```json
+{
+  "nextTime": "...",
+  "currLevel": "..."
+}
+```
+
+现场证据：
+
+- 第 7920 关等待完整预计时间后返回上述两个字段。
+- 随后三次 `role_getroleinfo` 均读取到关卡仍为 7920。
+- 因此这不是请求失败或 `200020`，而是服务器用关卡未变化表达的挑战失败。
+- 修复前只处理 `currLevel > 战前关卡`，没有处理 `currLevel == 战前关卡`，最终误进入三次未知核对并暂停。
+
+r6 修复规则：
+
+1. `currLevel > 战前关卡`：判定胜利。
+2. `currLevel == 战前关卡`：判定真实失败，败场和连续失败数增加。
+3. 失败后按配置的重试次数和间隔继续挑战。
+4. 只有响应缺少 `success`、`isWin` 和有效关卡信息时，才进入结算未知核对。
+5. 未知响应日志补充 `currLevel`、`nextTime`、`success`、`isWin` 等安全标量值，不输出凭据。
+
+部署镜像：
+
+```text
+ghcr.io/l15035964899/xyzw-nas-all:7dbcc8e-settlement-20261130-r1
+```
+
+验证结果：
+
+- 新增同关卡响应测试，确认记录一次失败、状态回到 `idle`，不进入结算未知核对。
+- 部署容器内直接执行 `{nextTime, currLevel: 7920}`：`losses=1`、`retries=1`、`consecutiveErrors=0`。
+- Web/服务端 371 项测试全部通过。
+
+### 7.2 无人值守错误恢复
+
+状态：已实现并部署（2026-11-30）。
+
+目标：
+
+- 普通异常不再将会话或账号永久置为 `paused`。
+- 错误发生后自动释放账号锁、退避、重连并从真实关卡继续。
+- 达到配置的连败上限时结束当前轮次并自动开始下一轮。
+
+实现：
+
+1. 新增账号状态 `waiting-recovery` 和持久化字段 `recoveryAttempts`、`recoveryAt`。
+2. 首次恢复等待 30 秒，后续按 60、120、240、300 秒退避，最长 5 分钟。
+3. 结算未知、连接失败、计算失败、Token/BIN 刷新失败、身份校验失败和调度异常统一进入自动恢复。
+4. 恢复时重新刷新 Token、建立新连接、校验角色并读取真实关卡，不重放未知结算。
+5. 达到 `maxRetries` 后清零本轮连败并进入恢复，不再终止会话。
+6. 容器重启时保留 `waiting-recovery/recoveryAt`；旧错误型 `paused` 在自动继续开启时迁移为 `queued`。
+7. 页面显示“等待自动恢复”，连败提示改为达到上限后自动恢复。
+
+验证：
+
+- 临时计算错误自动重连后恢复，会话保持 `running`。
+- `200020` 未知结算自动恢复，不重复发送 `fight_level`。
+- 达到连败上限后自动开始新一轮。
+- 容器恢复时旧 `paused` 账号自动重新进入工作队列。
+- 部署后真实旧会话自动从第 7924 关恢复并推进到第 7925 关，无需人工重新启动。
+- Web/服务端 375 项测试通过。
+
+部署镜像：
+
+```text
+ghcr.io/l15035964899/xyzw-nas-all:7dbcc8e-unattended-20261130-r1
+```
+
+后续仍需：
+
+- 长时间连续推图的稳定性观察。
+- 评估其他未知业务码是否也应统一进入结算未知，而不是真实败场。
 
 ## 8. 运行状态持久化
 

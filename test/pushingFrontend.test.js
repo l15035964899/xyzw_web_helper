@@ -35,6 +35,13 @@ test("NAS push controls cap concurrency at five and expose recovery settings", (
   assert.match(pushingLevels, /自动任务需要任一推图账号时/);
   assert.match(pushingLevels, /手动停止会立即断开连接/);
   assert.match(pushingLevels, /isAccountInActiveNasRun/);
+  assert.match(pushingLevels, /"waiting-recovery": "等待自动恢复"/);
+  assert.match(pushingLevels, /达到最大失败次数后自动恢复并继续推图/);
+  assert.match(pushingLevels, /普通异常会按\s*30 秒至 5\s*分钟退避并自动重连/);
+  assert.match(
+    pushingLevels,
+    /totalTime:\s*account\.battleDurationSeconds \|\| account\.battleTime \|\| 0/,
+  );
 });
 
 test("NAS page is a control surface and never stops the run during unmount", () => {

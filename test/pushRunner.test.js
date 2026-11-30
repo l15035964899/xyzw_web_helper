@@ -23,6 +23,9 @@ function createClient({
       this.connected = false;
       calls.push("disconnect");
     },
+    send(cmd, params) {
+      calls.push({ cmd, params });
+    },
     async ensureBattleVersion() {
       calls.push("ensureBattleVersion");
       return 240999;
@@ -32,15 +35,28 @@ function createClient({
       if (cmd === "role_getroleinfo") {
         roleReads += 1;
         const level =
-          roleReads > 1 && roleAfterUnknown != null
+          roleReads > 2 && roleAfterUnknown != null
             ? roleAfterUnknown
             : initialLevel;
-        return { role: { roleId: 101, levelId: level, items: [] } };
+        return {
+          role: {
+            roleId: 101,
+            levelId: level,
+            items: [],
+            statistics: new Map([["last:login:time", 1700000000]]),
+          },
+        };
       }
       if (cmd === "fight_calcleveltime") {
         return { battleTime: 1 };
       }
       if (cmd === "fight_level") {
+        const fightCallCount = calls.filter(
+          (entry) => entry?.cmd === "fight_level",
+        ).length;
+        if (fightCallCount === 1) {
+          return { success: true };
+        }
         if (fight) return fight({ calls, params });
         return { success: true, currLevel: initialLevel + 1 };
       }
@@ -84,7 +100,21 @@ test("push runner advances one level after a confirmed victory", async () => {
   assert.equal(state.level, 101);
   assert.equal(state.wins, 1);
   assert.equal(state.losses, 0);
-  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 1);
+  assert.equal(state.battleDurationSeconds, 1);
+  assert.equal(state.battleTime, 0);
+  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 2);
+});
+
+test("push runner syncs the browser random seed before battle", async () => {
+  const { client, calls } = createClient();
+  const { runner } = createRunner(client);
+  await runner.run();
+
+  const seedCall = calls.find((entry) => entry?.cmd === "system_custom");
+  assert.deepEqual(seedCall.params, {
+    key: "randomSeed",
+    value: 2922172026,
+  });
 });
 
 test("fight_level timeout reconciles the live level without replaying settlement", async () => {
@@ -100,7 +130,7 @@ test("fight_level timeout reconciles the live level without replaying settlement
   assert.equal(result.reason, "batch-complete");
   assert.equal(state.level, 101);
   assert.equal(state.wins, 1);
-  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 1);
+  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 2);
 });
 
 test("battle version expiry refreshes the version and never blindly replays fight_level", async () => {
@@ -121,7 +151,84 @@ test("battle version expiry refreshes the version and never blindly replays figh
     calls.filter((entry) => entry === "ensureBattleVersion").length,
     2,
   );
-  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 1);
+  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 2);
+});
+
+test("fight_level 200020 reconciles an advanced level without recording a loss", async () => {
+  const { client, calls } = createClient({
+    roleAfterUnknown: 101,
+    fight: async () => {
+      const error = new Error("[200020] 出了点小问题");
+      error.code = 200020;
+      throw error;
+    },
+  });
+  const { runner, state } = createRunner(client);
+  const result = await runner.run();
+
+  assert.equal(result.reason, "batch-complete");
+  assert.equal(state.level, 101);
+  assert.equal(state.wins, 1);
+  assert.equal(state.losses, 0);
+  assert.equal(state.retries, 0);
+  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 2);
+});
+
+test("an unclassified fight_level response reconciles the live level instead of recording a loss", async () => {
+  const { client, calls } = createClient({
+    roleAfterUnknown: 101,
+    fight: async () => ({}),
+  });
+  const { runner, state } = createRunner(client);
+  const result = await runner.run();
+
+  assert.equal(result.reason, "batch-complete");
+  assert.equal(state.level, 101);
+  assert.equal(state.wins, 1);
+  assert.equal(state.losses, 0);
+  assert.equal(state.retries, 0);
+  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 2);
+});
+
+test("a same-level currLevel response records a real loss without reconciliation", async () => {
+  const { client, calls } = createClient({
+    fight: async () => ({ nextTime: 1700000100, currLevel: 100 }),
+  });
+  const { runner, state } = createRunner(client);
+  const result = await runner.run();
+
+  assert.equal(result.reason, "batch-complete");
+  assert.equal(state.status, "idle");
+  assert.equal(state.level, 100);
+  assert.equal(state.wins, 0);
+  assert.equal(state.losses, 1);
+  assert.equal(state.retries, 1);
+  assert.equal(state.consecutiveErrors, 0);
+  assert.match(state.lastError, /未通过当前关卡/);
+  assert.equal(
+    calls.filter((entry) => entry?.cmd === "role_getroleinfo").length,
+    2,
+  );
+  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 2);
+});
+
+test("fight_level 200020 with an unchanged level waits for automatic recovery without replaying", async () => {
+  const { client, calls } = createClient({
+    roleAfterUnknown: 100,
+    fight: async () => {
+      const error = new Error("[200020] 出了点小问题");
+      error.code = 200020;
+      throw error;
+    },
+  });
+  const { runner, state } = createRunner(client);
+
+  await assert.rejects(runner.run(), /结算结果未知/);
+  assert.equal(state.status, "waiting");
+  assert.equal(state.losses, 0);
+  assert.equal(state.retries, 0);
+  assert.equal(state.consecutiveErrors, 1);
+  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 2);
 });
 
 test("force stop interrupts the battle wait before settlement", async () => {
@@ -137,5 +244,5 @@ test("force stop interrupts the battle wait before settlement", async () => {
   });
 
   await assert.rejects(runner.run(), /强制停止/);
-  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 0);
+  assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 1);
 });

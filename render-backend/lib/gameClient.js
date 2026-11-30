@@ -57,6 +57,14 @@ const BATTLE_VERSION_COMMANDS = new Set([
   "fight_level",
 ]);
 
+// Match the browser client: fight_level is the only command whose body is
+// passed through as a plain object instead of being BON encoded.
+const RAW_BODY_COMMANDS = new Set(["fight_level"]);
+
+function commandBody(cmd, params) {
+  return RAW_BODY_COMMANDS.has(cmd) ? params : bon.encode(params);
+}
+
 // 预注册命令模板
 const CMD_DEFAULTS = {
   role_getroleinfo: {
@@ -526,7 +534,7 @@ class GameClient {
       ack: this.ack,
       seq: assignedSeq,
       time: Date.now(),
-      body: bon.encode(mergedParams),
+      body: commandBody(cmd, mergedParams),
     };
     const encoded = encode(rawMsg, getEnc("x"));
     this.ws.send(encoded);
@@ -601,7 +609,7 @@ class GameClient {
           ack: this.ack,
           seq: requestSeq,
           time: Date.now(),
-          body: bon.encode(mergedParams),
+          body: commandBody(cmd, mergedParams),
         };
         const encoded = encode(rawMsg, getEnc("x"));
         this.ws.send(encoded);
@@ -739,7 +747,7 @@ class GameClient {
         ack: this.ack,
         seq: 0,
         time: Date.now(),
-        body: undefined,
+        body: {},
       };
       const encoded = encode(rawMsg, getEnc("x"));
       this.ws.send(encoded);

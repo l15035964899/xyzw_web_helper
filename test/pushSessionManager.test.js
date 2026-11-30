@@ -20,9 +20,20 @@ function waitFor(predicate, timeoutMs = 2000) {
   });
 }
 
-function createHarness(accountIds = ["a"], { kickFirst = false } = {}) {
+function createHarness(
+  accountIds = ["a"],
+  {
+    kickFirst = false,
+    calcFailures = 0,
+    settlementUnknowns = 0,
+    sameLevelFights = 0,
+  } = {},
+) {
   const now = Date.now();
   let clock = now;
+  let remainingCalcFailures = calcFailures;
+  let remainingSettlementUnknowns = settlementUnknowns;
+  let remainingSameLevelFights = sameLevelFights;
   const tokens = accountIds.map((id) => ({
     id,
     name: `账号-${id}`,
@@ -32,6 +43,7 @@ function createHarness(accountIds = ["a"], { kickFirst = false } = {}) {
   const states = {};
   const clients = new Map();
   const commands = [];
+  const connectCounts = new Map(accountIds.map((id) => [id, 0]));
   const fightCounts = new Map(accountIds.map((id) => [id, 0]));
   const fightAttempts = new Map(accountIds.map((id) => [id, 0]));
   const calcSignals = new Map(
@@ -65,12 +77,17 @@ function createHarness(accountIds = ["a"], { kickFirst = false } = {}) {
     const client = {
       connected: true,
       battleVersion: 1,
-      async connect() {},
+      async connect() {
+        connectCounts.set(token.id, connectCounts.get(token.id) + 1);
+      },
       disconnect() {
         this.connected = false;
       },
       async ensureBattleVersion() {
         return 1;
+      },
+      send(cmd, params) {
+        commands.push({ tokenId: token.id, cmd, params });
       },
       async sendWithPromise(cmd) {
         commands.push({ tokenId: token.id, cmd });
@@ -80,16 +97,39 @@ function createHarness(accountIds = ["a"], { kickFirst = false } = {}) {
               roleId: 1000 + accountIds.indexOf(token.id),
               levelId: 200,
               items: [],
+              statistics: { lastLoginTime: 1700000000 },
             },
           };
         }
         if (cmd === "fight_calcleveltime") {
+          if (remainingCalcFailures > 0) {
+            remainingCalcFailures -= 1;
+            const error = new Error("临时计算战斗时间失败");
+            error.code = 500001;
+            throw error;
+          }
           calcSignals.get(token.id).resolve();
           return { battleTime: 1 };
         }
         if (cmd === "fight_level") {
           fightAttempts.set(token.id, fightAttempts.get(token.id) + 1);
-          if (kickFirst && fightAttempts.get(token.id) === 1) {
+          if (fightAttempts.get(token.id) === 1) {
+            return { success: true };
+          }
+          if (remainingSameLevelFights > 0) {
+            remainingSameLevelFights -= 1;
+            return { nextTime: 1700000100, currLevel: 200 };
+          }
+          if (
+            remainingSettlementUnknowns > 0 &&
+            fightAttempts.get(token.id) > 1
+          ) {
+            remainingSettlementUnknowns -= 1;
+            const error = new Error("[200020] 出了点小问题");
+            error.code = 200020;
+            throw error;
+          }
+          if (kickFirst && fightAttempts.get(token.id) === 2) {
             const error = new Error("界面已变化，请重新登录");
             error.code = 200760;
             throw error;
@@ -125,6 +165,7 @@ function createHarness(accountIds = ["a"], { kickFirst = false } = {}) {
     fightCounts,
     calcSignals,
     commands,
+    connectCounts,
     advance(ms) {
       clock += ms;
     },
@@ -191,6 +232,73 @@ test("force stop disconnects clients and releases every account lock", async () 
   assert.equal(harness.clients.get("a").connected, false);
 });
 
+test("a transient runner error automatically recovers without pausing the session", async () => {
+  const harness = createHarness(["a"], { calcFailures: 3 });
+  const run = await harness.manager.start({
+    tokenIds: ["a"],
+    options: {
+      maxConcurrent: 1,
+      maxRetries: 5,
+      retryDelaySeconds: 1,
+    },
+  });
+
+  await waitFor(() => harness.fightCounts.get("a") >= 1);
+  const active = harness.manager.get(run.runId);
+  assert.equal(active.status, "running");
+  assert.equal(active.accounts.a.recoveryAttempts, 0);
+  assert.equal(active.accounts.a.recoveryAt, null);
+  assert.ok(harness.connectCounts.get("a") >= 2);
+
+  await harness.manager.stop(run.runId);
+});
+
+test("an unknown settlement automatically reconnects and continues unattended", async () => {
+  const harness = createHarness(["a"], { settlementUnknowns: 1 });
+  const run = await harness.manager.start({
+    tokenIds: ["a"],
+    options: {
+      maxConcurrent: 1,
+      maxRetries: 5,
+      retryDelaySeconds: 1,
+    },
+  });
+
+  await waitFor(() => harness.fightCounts.get("a") >= 1);
+  await waitFor(
+    () => harness.manager.get(run.runId).accounts.a.recoveryAttempts === 0,
+  );
+  const active = harness.manager.get(run.runId);
+  assert.equal(active.status, "running");
+  assert.ok(harness.connectCounts.get("a") >= 2);
+  assert.equal(active.accounts.a.consecutiveErrors, 0);
+
+  await harness.manager.stop(run.runId);
+});
+
+test("the configured battle retry limit starts a new recovery cycle", async () => {
+  const harness = createHarness(["a"], { sameLevelFights: 1 });
+  const run = await harness.manager.start({
+    tokenIds: ["a"],
+    options: {
+      maxConcurrent: 1,
+      maxRetries: 1,
+      retryDelaySeconds: 1,
+    },
+  });
+
+  await waitFor(() => harness.fightCounts.get("a") >= 1);
+  await waitFor(
+    () => harness.manager.get(run.runId).accounts.a.recoveryAttempts === 0,
+  );
+  const active = harness.manager.get(run.runId);
+  assert.equal(active.status, "running");
+  assert.equal(active.accounts.a.losses, 1);
+  assert.ok(harness.connectCounts.get("a") >= 2);
+
+  await harness.manager.stop(run.runId);
+});
+
 test("a kicked account releases its lock and retries after the configured delay", async () => {
   const harness = createHarness(["a"], { kickFirst: true });
   const run = await harness.manager.start({
@@ -235,6 +343,36 @@ test("container restore resumes a non-stopped run from the live role level", asy
   const running = harness.manager.get(state.runId);
   assert.equal(running.status, "running");
   assert.equal(running.accounts.a.level, 201);
+  await harness.manager.stop(state.runId);
+});
+
+test("container restore converts an error-paused account back to automatic work", async () => {
+  const harness = createHarness(["a"]);
+  const state = createPushRunState({
+    runId: "recover-paused-run",
+    tokenIds: ["a"],
+    accounts: {
+      a: {
+        tokenName: "账号-a",
+        status: "paused",
+        level: 999,
+        lastError: "旧版本结算未知",
+      },
+    },
+    options: { maxConcurrent: 1, autoContinue: true },
+  });
+  state.status = "paused";
+  harness.states[state.runId] = structuredClone(state);
+
+  const restored = await harness.manager.restore();
+  assert.equal(restored.length, 1);
+  await waitFor(() => harness.fightCounts.get("a") >= 1);
+  await waitFor(
+    () => harness.manager.get(state.runId).accounts.a.status === "idle",
+  );
+  const running = harness.manager.get(state.runId);
+  assert.equal(running.status, "running");
+  assert.equal(running.accounts.a.status, "idle");
   await harness.manager.stop(state.runId);
 });
 

@@ -126,6 +126,52 @@ test("card claims include the browser-compatible default card id", async () => {
   await permanentCardClaim;
 });
 
+test("fight_level uses the browser-compatible raw body while heartbeat uses an empty object", async () => {
+  const sent = [];
+  class Socket {
+    static OPEN = 1;
+    readyState = Socket.OPEN;
+    send(raw) {
+      sent.push(raw);
+    }
+  }
+  const { GameClient } = await loadModule(
+    new URL("../render-backend/lib/gameClient.js", import.meta.url),
+    {
+      "./bonProtocol.js": {
+        bon: {
+          encode: (value) => ({ encoded: value }),
+        },
+        encode: (value) => value,
+        getEnc: () => "x",
+      },
+      ws: { default: Socket },
+    },
+  );
+  const client = new GameClient({ roleToken: "secret-test-token", roleId: 1 });
+  client.connected = true;
+  client.ws = new Socket();
+  client.battleVersion = 240525;
+
+  const settlement = client._sendWithPromise(
+    "fight_level",
+    { battleVersion: 240525 },
+    1000,
+  );
+  assert.equal(
+    JSON.stringify(sent[0].body),
+    JSON.stringify({ battleVersion: 240525 }),
+  );
+  const pending = client.promises[1];
+  clearTimeout(pending.timer);
+  delete client.promises[1];
+  pending.resolve({ ok: true });
+  await settlement;
+
+  client._sendHeartbeat();
+  assert.equal(JSON.stringify(sent[1].body), "{}");
+});
+
 test("NAS push protocol registers calculation, settlement, upgrade and item responses", async () => {
   const source = await readFile(
     new URL("../render-backend/lib/gameClient.js", import.meta.url),
