@@ -74,6 +74,7 @@ function createHarness(
     },
   };
   const createClient = (token) => {
+    let clientFightCalls = 0;
     const client = {
       connected: true,
       battleVersion: 1,
@@ -112,8 +113,9 @@ function createHarness(
           return { battleTime: 1 };
         }
         if (cmd === "fight_level") {
+          clientFightCalls += 1;
           fightAttempts.set(token.id, fightAttempts.get(token.id) + 1);
-          if (fightAttempts.get(token.id) === 1) {
+          if (clientFightCalls === 1) {
             return { success: true };
           }
           if (remainingSameLevelFights > 0) {
@@ -297,6 +299,30 @@ test("the configured battle retry limit starts a new recovery cycle", async () =
   assert.ok(harness.connectCounts.get("a") >= 2);
 
   await harness.manager.stop(run.runId);
+});
+
+test("ten same-level failures stop the account and finish the session", async () => {
+  const harness = createHarness(["a"], { sameLevelFights: 10 });
+  const run = await harness.manager.start({
+    tokenIds: ["a"],
+    options: {
+      maxConcurrent: 1,
+      maxRetries: 999999,
+      retryDelaySeconds: 1,
+    },
+  });
+
+  await waitFor(
+    () => harness.manager.get(run.runId).status === "stopped",
+    3000,
+  );
+  const stopped = harness.manager.get(run.runId);
+  assert.equal(stopped.stopReason, "所有账号均达到单关连续失败上限");
+  assert.equal(stopped.accounts.a.status, "stopped");
+  assert.equal(stopped.accounts.a.levelFailures, 10);
+  assert.equal(stopped.accounts.a.failureLevel, 200);
+  assert.equal(stopped.accounts.a.levelFailureStop, true);
+  assert.equal(harness.lockQueue.holder("a"), null);
 });
 
 test("a kicked account releases its lock and retries after the configured delay", async () => {

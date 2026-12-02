@@ -36,8 +36,13 @@ test("NAS push controls cap concurrency at five and expose recovery settings", (
   assert.match(pushingLevels, /手动停止会立即断开连接/);
   assert.match(pushingLevels, /isAccountInActiveNasRun/);
   assert.match(pushingLevels, /"waiting-recovery": "等待自动恢复"/);
-  assert.match(pushingLevels, /达到最大失败次数后自动恢复并继续推图/);
+  assert.match(
+    pushingLevels,
+    /当前关卡连续失败次数，达到 10 次后停止该账号推图/,
+  );
   assert.match(pushingLevels, /普通异常会按\s*30 秒至 5\s*分钟退避并自动重连/);
+  assert.match(pushingLevels, /const LEVEL_FAILURE_LIMIT = 10/);
+  assert.match(pushingLevels, /本关失败 \{\{ card\.levelFailures \}\} \/ 10/);
   assert.match(
     pushingLevels,
     /totalTime:\s*account\.battleDurationSeconds \|\| account\.battleTime \|\| 0/,

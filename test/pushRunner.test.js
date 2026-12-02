@@ -66,12 +66,13 @@ function createClient({
   return { client, calls };
 }
 
-function createRunner(client, overrides = {}) {
+function createRunner(client, overrides = {}, stateInput = {}) {
   let currentTime = 0;
   const state = createPushAccountState({
     tokenId: "a",
     tokenName: "账号-A",
     level: 100,
+    ...stateInput,
   });
   const runner = new PushRunner({
     token: { id: "a", name: "账号-A" },
@@ -210,6 +211,39 @@ test("a same-level currLevel response records a real loss without reconciliation
     2,
   );
   assert.equal(calls.filter((entry) => entry?.cmd === "fight_level").length, 2);
+});
+
+test("ten consecutive failures on the same level stop the runner", async () => {
+  const { client } = createClient({
+    fight: async () => ({ nextTime: 1700000100, currLevel: 100 }),
+  });
+  const { runner, state } = createRunner(client, { maxBattles: 11 });
+
+  await assert.rejects(runner.run(), /连续失败 10 次，已停止推图/);
+  assert.equal(state.status, "stopped");
+  assert.equal(state.level, 100);
+  assert.equal(state.losses, 10);
+  assert.equal(state.levelFailures, 10);
+  assert.equal(state.failureLevel, 100);
+  assert.equal(state.levelFailureStop, true);
+});
+
+test("a confirmed victory resets the same-level failure count", async () => {
+  const { client } = createClient();
+  const { runner, state } = createRunner(
+    client,
+    {},
+    {
+      levelFailures: 9,
+      failureLevel: 100,
+    },
+  );
+
+  await runner.run();
+  assert.equal(state.level, 101);
+  assert.equal(state.levelFailures, 0);
+  assert.equal(state.failureLevel, 0);
+  assert.equal(state.levelFailureStop, false);
 });
 
 test("fight_level 200020 with an unchanged level waits for automatic recovery without replaying", async () => {

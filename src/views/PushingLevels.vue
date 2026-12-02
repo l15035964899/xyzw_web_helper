@@ -227,9 +227,9 @@
             <n-tag
               size="small"
               type="warning"
-              title="连续失败次数：自上次胜利起累计，达到最大失败次数后自动恢复并继续推图"
+              title="当前关卡连续失败次数，达到 10 次后停止该账号推图"
             >
-              连败 {{ card.retries }}
+              本关失败 {{ card.levelFailures }} / 10
             </n-tag>
           </n-space>
         </div>
@@ -380,6 +380,7 @@ import { BOSS_NAMES } from "./boss_names.js";
 const MAX_LOGS = 2000;
 const maxLogCount = MAX_LOGS;
 const KNOWLEDGE_COIN_ITEM_ID = 1024;
+const LEVEL_FAILURE_LIMIT = 10;
 // 火把信息刷新间隔（毫秒）
 const TORCH_REFRESH_INTERVAL = 30000;
 
@@ -597,6 +598,7 @@ const runningCards = computed(() => {
         battles: state.battles || 0,
         // 连续失败次数：自上次胜利起累计（胜利清零、失败与异常累加）
         retries: state.retries || 0,
+        levelFailures: state.levelFailures || 0,
         countdown: state.countdown || 0,
         totalTime: state.totalTime || 0,
         lastError: state.lastError || "",
@@ -633,6 +635,7 @@ const nasCards = computed(() => {
       losses: account.losses || 0,
       battles: account.battles || 0,
       retries: account.retries || 0,
+      levelFailures: account.levelFailures || 0,
       countdown: account.battleTime || 0,
       totalTime: account.battleDurationSeconds || account.battleTime || 0,
       lastError: account.lastError || "",
@@ -858,6 +861,9 @@ function initState(tokenId, tokenName) {
     wins: 0,
     losses: 0,
     retries: 0,
+    levelFailures: 0,
+    failureLevel: 0,
+    levelFailureStop: false,
     maxRetries: maxRetries.value || 999999,
     battles: 0,
     countdown: 0,
@@ -1000,7 +1006,10 @@ function getBossName(level) {
 function applyLevel(state, level, serverBossName = "") {
   if (!state) return;
   const nextLevel = Number(level) || 0;
-  if (nextLevel > 0) state.level = nextLevel;
+  if (nextLevel > 0) {
+    if (state.level !== nextLevel) resetLevelFailures(state);
+    state.level = nextLevel;
+  }
 
   if (serverBossName) {
     state.bossName = serverBossName;
@@ -1011,6 +1020,13 @@ function applyLevel(state, level, serverBossName = "") {
     state.bossName = getBossName(state.level);
     state.bossLevel = state.level;
   }
+}
+
+function resetLevelFailures(state) {
+  if (!state) return;
+  state.levelFailures = 0;
+  state.failureLevel = 0;
+  state.levelFailureStop = false;
 }
 
 function formatDuration(seconds) {
@@ -1376,6 +1392,7 @@ async function runOneBattle(tokenId, tokenName) {
         state.wins += 1;
         state.retries = 0;
         state.consecutiveErrors = 0;
+        resetLevelFailures(state);
         applyLevel(state, nextLevel || state.level + 1, nextBossName);
         addLog(
           tokenId,
@@ -1390,8 +1407,21 @@ async function runOneBattle(tokenId, tokenName) {
 
       state.losses += 1;
       state.retries += 1;
+      if (state.failureLevel !== state.level) {
+        state.failureLevel = state.level;
+        state.levelFailures = 0;
+      }
+      state.levelFailures = Math.min(
+        LEVEL_FAILURE_LIMIT,
+        state.levelFailures + 1,
+      );
       state.lastError = body.code || body.msg || "服务器判定失败";
-      if (state.retries >= state.maxRetries) {
+      if (state.levelFailures >= LEVEL_FAILURE_LIMIT) {
+        state.stopFlag = true;
+        state.levelFailureStop = true;
+        state.lastError = `第 ${state.level} 关连续失败 ${LEVEL_FAILURE_LIMIT} 次，已停止推图`;
+        addLog(tokenId, tokenName, state.lastError, "error");
+      } else if (state.retries >= state.maxRetries) {
         state.stopFlag = true;
         addLog(
           tokenId,
@@ -1400,7 +1430,12 @@ async function runOneBattle(tokenId, tokenName) {
           "error",
         );
       } else {
-        addLog(tokenId, tokenName, `失败，重试 ${state.retries} 次`, "warning");
+        addLog(
+          tokenId,
+          tokenName,
+          `失败，第 ${state.level} 关连续失败 ${state.levelFailures}/${LEVEL_FAILURE_LIMIT} 次`,
+          "warning",
+        );
       }
       return { success: false, error: state.lastError };
     } catch (error) {

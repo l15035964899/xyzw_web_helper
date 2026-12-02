@@ -1,3 +1,4 @@
+import { PUSH_LEVEL_FAILURE_LIMIT } from "./pushState.js";
 import { extractLastLoginTimestamp, generateRandomSeed } from "./randomSeed.js";
 import { verifyTokenRoleIdentity } from "./roleIdentity.js";
 
@@ -297,10 +298,19 @@ export class PushRunner {
 
   _applyRoleInfo(response) {
     const level = readLevel(response);
-    if (level != null && level > 0) this.state.level = level;
+    if (level != null && level > 0) {
+      if (this.state.level !== level) this._resetLevelFailures();
+      this.state.level = level;
+    }
     const bossName = readBossName(response);
     if (bossName) this.state.bossName = bossName;
     Object.assign(this.state, readTorch(response));
+  }
+
+  _resetLevelFailures() {
+    this.state.levelFailures = 0;
+    this.state.failureLevel = 0;
+    this.state.levelFailureStop = false;
   }
 
   async _connectWithRetry() {
@@ -472,7 +482,10 @@ export class PushRunner {
         );
         const body = responseBody(response);
         const level = readLevel(response);
-        if (level != null && level > 0) this.state.level = level;
+        if (level != null && level > 0) {
+          if (this.state.level !== level) this._resetLevelFailures();
+          this.state.level = level;
+        }
         const bossName = readBossName(response);
         if (bossName) this.state.bossName = bossName;
         const battleTime = Math.max(
@@ -556,6 +569,7 @@ export class PushRunner {
       return this._applySettlementResponse(response, beforeLevel);
     } catch (error) {
       if (this.signal?.aborted) throw createAbortError();
+      if (error?.code === "PUSH_LEVEL_FAILURE_LIMIT") throw error;
       if (isKickError(error)) {
         throw createPushError("PUSH_ACCOUNT_KICKED", error.message, {
           cause: error,
@@ -615,6 +629,7 @@ export class PushRunner {
     this.state.wins += 1;
     this.state.retries = 0;
     this.state.consecutiveErrors = 0;
+    this._resetLevelFailures();
     this.state.level = Math.max(
       previous + 1,
       Number(nextLevel) || previous + 1,
@@ -631,14 +646,33 @@ export class PushRunner {
   _recordLoss(message) {
     this.state.losses += 1;
     this.state.retries += 1;
+    if (this.state.failureLevel !== this.state.level) {
+      this.state.failureLevel = this.state.level;
+      this.state.levelFailures = 0;
+    }
+    this.state.levelFailures = Math.min(
+      PUSH_LEVEL_FAILURE_LIMIT,
+      this.state.levelFailures + 1,
+    );
     this.state.lastSettlementAt = new Date(this.now()).toISOString();
     this.state.lastError = String(message || "战斗失败");
     this.state.status = "idle";
     this.onState({ force: true });
     this.log(
-      `战斗失败，连续失败 ${this.state.retries} 次：${this.state.lastError}`,
+      `战斗失败，第 ${this.state.level} 关连续失败 ${this.state.levelFailures}/${PUSH_LEVEL_FAILURE_LIMIT} 次：${this.state.lastError}`,
       "warning",
     );
+    if (this.state.levelFailures >= PUSH_LEVEL_FAILURE_LIMIT) {
+      this.state.status = "stopped";
+      this.state.levelFailureStop = true;
+      this.state.lastError = `第 ${this.state.level} 关连续失败 ${PUSH_LEVEL_FAILURE_LIMIT} 次，已停止推图`;
+      this.onState({ force: true });
+      this.log(this.state.lastError, "error");
+      throw createPushError("PUSH_LEVEL_FAILURE_LIMIT", this.state.lastError, {
+        level: this.state.level,
+        levelFailures: this.state.levelFailures,
+      });
+    }
     return { success: false, error: this.state.lastError };
   }
 
@@ -676,6 +710,7 @@ export class PushRunner {
           this.state.wins += 1;
           this.state.retries = 0;
           this.state.consecutiveErrors = 0;
+          this._resetLevelFailures();
           this.state.lastSettlementAt = new Date(this.now()).toISOString();
           this.state.status = "idle";
           this.state.lastError = "";

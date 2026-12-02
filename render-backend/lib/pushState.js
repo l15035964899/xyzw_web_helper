@@ -45,6 +45,7 @@ export const DEFAULT_PUSH_OPTIONS = Object.freeze({
   autoUpgradeHangup: true,
   kickReloginDelayMinutes: 5,
 });
+export const PUSH_LEVEL_FAILURE_LIMIT = 10;
 
 function boundedInteger(value, fallback, minimum, maximum) {
   const parsed = Number(value);
@@ -132,6 +133,12 @@ export function createPushAccountState(input = {}) {
     wins: Math.max(0, Number(input.wins) || 0),
     losses: Math.max(0, Number(input.losses) || 0),
     retries: Math.max(0, Number(input.retries) || 0),
+    levelFailures: Math.min(
+      PUSH_LEVEL_FAILURE_LIMIT,
+      Math.max(0, Number(input.levelFailures) || 0),
+    ),
+    failureLevel: Math.max(0, Number(input.failureLevel) || 0),
+    levelFailureStop: Boolean(input.levelFailureStop),
     consecutiveErrors: Math.max(0, Number(input.consecutiveErrors) || 0),
     lastError: String(input.lastError || ""),
     torchType: Math.max(0, Number(input.torchType) || 0),

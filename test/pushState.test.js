@@ -30,6 +30,8 @@ test("push state contains no credentials and survives normalization", () => {
         status: "waiting-recovery",
         recoveryAttempts: 2,
         recoveryAt: "2026-11-30T10:00:00.000Z",
+        levelFailures: 9,
+        failureLevel: 321,
       },
     },
     options: { maxConcurrent: 2 },
@@ -43,8 +45,12 @@ test("push state contains no credentials and survives normalization", () => {
   assert.equal(normalized.accounts.a.level, 123);
   assert.equal(normalized.accounts.a.battleDurationSeconds, 0);
   assert.equal(normalized.accounts.a.recoveryAttempts, 0);
+  assert.equal(normalized.accounts.a.levelFailures, 0);
+  assert.equal(normalized.accounts.a.levelFailureStop, false);
   assert.equal(normalized.accounts.b.status, "waiting-recovery");
   assert.equal(normalized.accounts.b.recoveryAttempts, 2);
+  assert.equal(normalized.accounts.b.levelFailures, 9);
+  assert.equal(normalized.accounts.b.failureLevel, 321);
   assert.equal(normalized.accounts.b.recoveryAt, "2026-11-30T10:00:00.000Z");
   assert.equal(normalized.accounts.a.roleToken, undefined);
   assert.equal(normalized.accounts.a.sessId, undefined);

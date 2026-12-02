@@ -117,13 +117,16 @@ export class PushSessionManager {
         state.stopRequested = false;
         state.pauseReason = "";
         for (const account of Object.values(state.accounts)) {
+          const keepLevelFailureStop = account.levelFailureStop;
           const keepRecoveryWait = [
             "waiting-relogin",
             "waiting-recovery",
           ].includes(account.status);
           const keepConfiguredPause =
             account.status === "paused" && !state.options.autoContinue;
-          if (!keepRecoveryWait && !keepConfiguredPause) {
+          if (keepLevelFailureStop) {
+            account.status = "stopped";
+          } else if (!keepRecoveryWait && !keepConfiguredPause) {
             account.status = "queued";
           }
           account.battleTime = 0;
@@ -415,6 +418,26 @@ export class PushSessionManager {
         }
 
         if (outcome.exhausted) {
+          const accounts = Object.values(record.state.accounts);
+          const allStoppedByLevelLimit =
+            accounts.length > 0 &&
+            accounts.every(
+              (account) =>
+                account.status === "stopped" && account.levelFailureStop,
+            );
+          if (allStoppedByLevelLimit) {
+            record.state.status = "stopped";
+            record.state.stopRequested = true;
+            record.state.stopReason = "所有账号均达到单关连续失败上限";
+            record.state.stoppedAt = new Date(this.now()).toISOString();
+            await this._persist(record, true);
+            await this._log(record, {
+              level: "error",
+              taskType: "pushingSession",
+              message: record.state.stopReason,
+            });
+            return;
+          }
           record.state.status = "paused";
           record.state.pauseReason = "所有账号均已暂停";
           await this._persist(record, true);
@@ -782,6 +805,25 @@ export class PushSessionManager {
           tokenId,
           tokenName: account.tokenName,
           message: `账号被顶号，将在 ${record.state.options.kickReloginDelayMinutes} 分钟后重新登录；累计 ${account.kickCount} 次`,
+        });
+        return;
+      }
+      if (error?.code === "PUSH_LEVEL_FAILURE_LIMIT") {
+        this._releaseLease(record, tokenId);
+        this._clearAccountRecovery(account);
+        account.status = "stopped";
+        account.levelFailureStop = true;
+        account.lastError =
+          error.message || `第 ${account.level} 关连续失败 10 次，已停止推图`;
+        account.battleTime = 0;
+        account.battleStartedAt = null;
+        this._schedulePersist(record, true);
+        await this._log(record, {
+          level: "error",
+          taskType: "pushingAccount",
+          tokenId,
+          tokenName: account.tokenName,
+          message: account.lastError,
         });
         return;
       }
