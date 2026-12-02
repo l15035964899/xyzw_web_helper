@@ -71,8 +71,8 @@ git@github.com:l15035964899/xyzw_web_helper.git
 当前远端状态：
 
 ```text
-本地 main 已包含 879203e
-fork/main 在本次用户授权的推送完成后更新
+本地 main 与 fork/main 已通过用户授权同步
+最近功能代码提交为 879203e
 origin/main = cf45acf
 ```
 
