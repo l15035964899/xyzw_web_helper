@@ -167,7 +167,7 @@ fight_startlevel
 | `1100010` | 本周限购已领取 | 对应活动按 warning |
 
 NAS 推图已完成 raw-body、randomSeed 同步和 `200020` 未知结算处理；`200020` 不再计为真实败场。详见
-[future-roadmap.md](future-roadmap.md#7-nas-推图-200020-结算异常)，
+[nas-auto-pushing.md](nas-auto-pushing.md)，
 并已完成第 7918 关到第 7919 关的真实结算验证。
 
 ## 10. 验证

@@ -1,12 +1,13 @@
 # XYZW NAS 自动化整体交接方案
 
-> 更新时间：2026-11-30 CST
+> 更新时间：2026-12-02 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 最近发布代码：`7dbcc8e`（NAS 推图修复仍在工作区）
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:7dbcc8e-unattended-20261130-r1`
+> 最近发布代码：`879203e`
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:9e86bb0-level-limit-20261201-r1`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
-> 镜像说明：包含 raw-body、randomSeed、启动探测、结算分类、进度条和无人值守自动恢复。
+> 镜像说明：单关连续失败 10 次停止推图的代码现提交为 `879203e`；
+> 当前镜像标签基于同一工作区内容构建，后续服务器迁移应改用该提交重新构建不可变镜像。
 
 ## 0. 文档定位
 
@@ -27,18 +28,19 @@
 | --- | --- |
 | NAS | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:7dbcc8e-unattended-20261130-r1` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:9e86bb0-level-limit-20261201-r1` |
 | 存储 | `STORE_MODE=local` |
 | 健康接口 | `status=ok`、`activeCrons=13` |
 | NAS 账号 | 12 个，全部启用 |
 | 角色身份 | 12/12 已验证，0 个身份错误 |
-| NAS 任务 | 以 `/api/tasks` 实时数据为准；健康接口 `activeCrons=13` |
-| 十殿任务 | 当前没有运行中的队伍 |
+| NAS 任务 | 共 16 个任务，启用 13 个；以 `/api/tasks` 实时数据为准 |
+| 十殿任务 | 没有运行中的队伍 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
-| NAS 推图 | r4-r6 已验证协议/进度/结算；r7 已把旧暂停会话从第 7924 关自动恢复到第 7925 关 |
-| Web/服务端测试 | 375 项通过 |
+| NAS 推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
+| Web/服务端测试 | 378 项通过 |
 | 桌面端测试 | 17 项通过 |
 | 桌面端版本 | `2.1.3` |
+| 服务器迁移 | 可行性评估完成；当前仍运行在 NAS，等待服务器环境确认 |
 
 数量与任务配置是快照。用户会持续修改，写入前必须重新读取 NAS API。
 
@@ -69,7 +71,8 @@ git@github.com:l15035964899/xyzw_web_helper.git
 当前远端状态：
 
 ```text
-本次推送完成后，fork/main 与本地 main 保持一致
+本地 main 已包含 879203e
+fork/main 在本次用户授权的推送完成后更新
 origin/main = cf45acf
 ```
 
@@ -83,9 +86,12 @@ origin/main = cf45acf
 | 角色身份与 Token | [role-identity-and-token.md](requirements/role-identity-and-token.md) | 已实现并在线验证 |
 | 桌面端、浏览器与 BIN | [desktop-client-and-bin.md](requirements/desktop-client-and-bin.md) | 已实现 NAS BIN 临时读取 |
 | 日常任务可靠性 | [daily-task-reliability.md](requirements/daily-task-reliability.md) | 已实现主要修复 |
-| NAS 原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，单账号在线运行通过 |
+| NAS 原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，协议、进度、结算和自动恢复均已真实验证 |
 | 月末活动补齐 | [monthly-progress-top-up.md](requirements/monthly-progress-top-up.md) | 已实现自适应竞技场补齐和月末执行守卫 |
-| 后续路线 | [future-roadmap.md](requirements/future-roadmap.md) | 部分已实现，其余需求集中记录 |
+| 俱乐部月度商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 待抓取盐晶商店和助威商店购买协议 |
+| 服务器迁移 | [server-deployment.md](requirements/server-deployment.md) | 可行性评估完成，待目标服务器信息 |
+| 服务器界面文案 | [server-branding.md](requirements/server-branding.md) | 部署完成后把用户可见 NAS 文案替换为服务器 |
+| 后续路线 | [future-roadmap.md](requirements/future-roadmap.md) | 只记录尚未完成和待真实验收的事项 |
 
 需求目录另有 [索引](requirements/README.md)。
 
@@ -322,13 +328,13 @@ GET /api/tasks/runtime
 4. `nightmareRunner.js` 较大，新增复杂逻辑前先补测试。
 5. NAS 镜像是本地导入，不一定已上传 GHCR。
 6. 游戏活动规则和错误码可能变化，以实机返回为准。
-7. 周常限时商店只有招募周完成，宝箱周和黑市周仍待补。
+7. 周常限时商店只剩江湖黑市周待抓包补充。
 8. Fork 上仍存在历史分支 `codex/v3-refactor`，本次未删除。
 9. 共享主力序列已完成自动测试和单队真机验证，多队跨周仍需实机演练。
-10. NAS 推图 raw-body、randomSeed、启动探测和 `200020` 错误分类已修复；r4 已完成第 7918→7919 关真实验证。
-11. NAS 推图进度条已修复；r5 会持久化 `battleDurationSeconds` 并随 `battleTime` 递减计算进度，已完成真实会话验证。
-12. `fight_level` 只返回 `{nextTime, currLevel}` 且关卡未推进时，r6 已按真实失败处理并继续重试，不再误判为结算未知。
-13. NAS 推图普通异常已改为 `waiting-recovery` 自动恢复；达到连败上限也会自动开启下一轮，不再等待人工处理。
+10. NAS 推图已经支持自动恢复，但仍需持续观察长时间运行和未知业务码。
+11. 迁移服务器时必须先停止 NAS，不能允许两个实例同时连接同一批游戏账号。
+12. 俱乐部盐晶商店和助威商店不能复用当前固定购买四圣碎片的命令猜测实现。
+13. 服务器部署完成后只替换用户可见文案，内部 `nas` 标识和旧存储键暂时保留兼容。
 
 ## 12. 最终检查清单
 
@@ -344,4 +350,6 @@ GET /api/tasks/runtime
 [ ] 推送目标是 fork/main
 [ ] 没有输出敏感值
 [ ] 已更新对应需求文档，而不是继续膨胀总文档
+[ ] 服务器迁移前已停止 NAS 并完成数据快照
+[ ] 服务器部署后已统一用户可见的 NAS 文案
 ```

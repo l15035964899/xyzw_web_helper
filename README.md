@@ -154,6 +154,25 @@ pnpm run lint     # 代码检查和修复
 pnpm run format   # 代码格式化
 ```
 
+### 自托管部署
+
+当前个人运行方式是使用单容器 `xyzw-nas-all`，由 Express 同时托管前端、API、
+游戏 WebSocket、Cron 和任务日志。部署、数据迁移和回滚说明以
+[整体交接方案](docs/handoff/OVERALL_HANDOFF.md) 与
+[服务器迁移评估](docs/handoff/requirements/server-deployment.md) 为准。
+
+构建入口：
+
+```bash
+docker buildx build \
+  --platform linux/amd64 \
+  -t xyzw-nas-all:<commit> \
+  -f Dockerfile.nas-all .
+```
+
+下面的 Cloudflare Pages 与 Python Token 服务说明是上游可选部署方式，不是当前
+NAS/服务器主运行链路。
+
 ### 部署代理服务 (Cloudflare Pages)
 
 本项目推荐使用 Cloudflare Pages 进行部署，内置了对 API 代理的支持。

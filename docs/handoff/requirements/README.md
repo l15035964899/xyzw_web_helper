@@ -11,9 +11,12 @@
 | [role-identity-and-token.md](role-identity-and-token.md) | 角色身份校验、BIN 续期和防串号 |
 | [desktop-client-and-bin.md](desktop-client-and-bin.md) | Electron、浏览器认证会话和临时 BIN 通道 |
 | [daily-task-reliability.md](daily-task-reliability.md) | 每日任务、宝箱、黑市、功法残卷、竞技场清票和错误处理 |
-| [nas-auto-pushing.md](nas-auto-pushing.md) | NAS 原生自动推图、并发、重登、持久化、账号让锁和手动火把 |
+| [nas-auto-pushing.md](nas-auto-pushing.md) | NAS 原生自动推图、并发、自动恢复、持久化、账号让锁和手动火把 |
 | [monthly-progress-top-up.md](monthly-progress-top-up.md) | 月末钓鱼/竞技场补齐、胜负兼容和月末 Cron 守卫 |
-| [future-roadmap.md](future-roadmap.md) | 近期功能实现摘要、已完成修复记录和后续路线 |
+| [club-monthly-stores.md](club-monthly-stores.md) | 俱乐部盐晶商店、助威商店的月度查询和自动购买 |
+| [server-deployment.md](server-deployment.md) | 从 NAS 迁移到通用服务器的可行性、步骤和回滚 |
+| [server-branding.md](server-branding.md) | 服务器部署后用户可见的 NAS 文案统一 |
+| [future-roadmap.md](future-roadmap.md) | 仅记录尚未完成和待真实验收的事项 |
 
 维护原则：
 
