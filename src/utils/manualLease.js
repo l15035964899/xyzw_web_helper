@@ -98,7 +98,7 @@ async function acquireNow(tokenIds) {
 }
 
 /**
- * Ensure the browser owns NAS account leases before opening game sessions.
+ * Ensure the browser owns server account leases before opening game sessions.
  */
 export function ensureManualLease(tokenIds) {
   const ids = [...new Set((tokenIds || []).map(String).filter(Boolean))];

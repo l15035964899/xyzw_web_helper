@@ -18,7 +18,7 @@ function encryptedSafeStorage() {
   };
 }
 
-test("NAS configuration encrypts its API key and preserves an existing key", async (t) => {
+test("server configuration encrypts its API key and preserves an existing key", async (t) => {
   const directory = await fs.mkdtemp(
     path.join(os.tmpdir(), "xyzw-desktop-config-"),
   );
@@ -47,7 +47,7 @@ test("NAS configuration encrypts its API key and preserves an existing key", asy
   assert.equal((await store.load()).apiKey, "secret-key");
 });
 
-test("NAS URL validation rejects credentials and unsupported protocols", () => {
+test("server URL validation rejects credentials and unsupported protocols", () => {
   assert.equal(
     normalizeBaseUrl("http://nas.local:3002/"),
     "http://nas.local:3002",

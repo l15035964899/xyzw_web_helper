@@ -7,7 +7,7 @@
       </div>
       <div class="pl-header-actions">
         <n-radio-group v-model:value="executionMode" size="small">
-          <n-radio value="nas">NAS 推图</n-radio>
+          <n-radio value="nas">服务器推图</n-radio>
           <n-radio value="browser">浏览器</n-radio>
         </n-radio-group>
         <n-switch v-model:value="autoContinue" size="small">
@@ -120,7 +120,7 @@
         </n-tag>
       </div>
       <n-alert type="info" :bordered="false" class="nas-options-alert">
-        推图由 NAS
+        推图由服务器
         持续执行，关闭浏览器不会停止。自动任务需要任一推图账号时，所有当前战斗结算后暂停并释放账号锁，任务结束后自动恢复。普通异常会按
         30 秒至 5
         分钟退避并自动重连；达到最大失败次数后自动开启下一轮。手动停止会立即断开连接。
@@ -166,7 +166,7 @@
         >
           <template #trigger>
             <n-button type="primary" size="small" :disabled="!canStartSession">
-              开始 NAS 推图
+              开始服务器推图
             </n-button>
           </template>
           推图会持续占用账号直到手动停止；自动任务出现时会让锁并在结束后恢复；每
@@ -189,12 +189,12 @@
           "
           @click="stopSelected"
         >
-          {{ executionMode === "nas" ? "强制停止 NAS" : "全部停止" }}
+          {{ executionMode === "nas" ? "强制停止服务器" : "全部停止" }}
         </n-button>
         <div class="control-spacer"></div>
         <span class="status-text">
           已选择 {{ selectedTokenIds.length }} 个账号，{{
-            executionMode === "nas" ? "NAS" : "浏览器"
+            executionMode === "nas" ? "服务器" : "浏览器"
           }}正在推图 {{ runningCount }} 个账号
         </span>
         <n-button size="small" @click="clearSelection">清除选择</n-button>
@@ -259,7 +259,7 @@
                 size="tiny"
                 type="error"
                 @click="card.isNas ? stopActiveNasRun() : stopOne(card.tokenId)"
-                >{{ card.isNas ? "停止 NAS" : "停止" }}</n-button
+                >{{ card.isNas ? "停止服务器" : "停止" }}</n-button
               >
             </div>
           </template>
@@ -772,8 +772,8 @@ function getStatusTitle(tokenId) {
     return account
       ? getPushAccountStatusLabel(account.status)
       : activeNasRun.value
-        ? "未加入当前 NAS 推图会话"
-        : "NAS 推图未运行";
+        ? "未加入当前服务器推图会话"
+        : "服务器推图未运行";
   }
   const status = getWebSocketStatus(tokenId);
   const map = {
@@ -1489,7 +1489,7 @@ async function runOneBattle(tokenId, tokenName) {
 async function startOne(tokenId) {
   const tokenName = getTokenName(tokenId);
   if (executionMode.value === "browser" && isAccountInActiveNasRun(tokenId)) {
-    message.warning(`${tokenName} 正在 NAS 推图中，请先停止 NAS 会话`);
+    message.warning(`${tokenName} 正在服务器推图中，请先停止服务器会话`);
     return;
   }
   if (isRunning(tokenId)) {
@@ -1620,7 +1620,7 @@ async function startSelected() {
   );
   if (conflicting.length > 0) {
     message.warning(
-      `以下账号正在 NAS 推图中：${conflicting.map(getTokenName).join("、")}`,
+      `以下账号正在服务器推图中：${conflicting.map(getTokenName).join("、")}`,
     );
     return;
   }
@@ -1648,7 +1648,7 @@ async function startNasSelected() {
     else missing.push(getTokenName(tokenId));
   }
   if (missing.length > 0) {
-    message.warning(`以下账号尚未同步到 NAS：${missing.join("、")}`);
+    message.warning(`以下账号尚未同步到服务器：${missing.join("、")}`);
     return;
   }
   if (nasIds.length === 0) return;
@@ -1664,10 +1664,10 @@ async function startNasSelected() {
         kickReloginDelayMinutes: kickReloginDelayMinutes.value,
       },
     });
-    message.success(`NAS 推图已启动：${run.runId.slice(0, 8)}`);
+    message.success(`服务器推图已启动：${run.runId.slice(0, 8)}`);
     await refreshNasStatus();
   } catch (error) {
-    message.error(`启动 NAS 推图失败：${error.message}`);
+    message.error(`启动服务器推图失败：${error.message}`);
   }
 }
 
@@ -1698,10 +1698,10 @@ async function stopActiveNasRun() {
   if (!run) return;
   try {
     await stopPushingRun(run.runId, { reason: "用户从主线推关页面强制停止" });
-    message.success("NAS 推图已强制停止并释放账号锁");
+    message.success("服务器推图已强制停止并释放账号锁");
     await refreshNasStatus();
   } catch (error) {
-    message.error(`停止 NAS 推图失败：${error.message}`);
+    message.error(`停止服务器推图失败：${error.message}`);
   }
 }
 
@@ -1717,7 +1717,7 @@ async function useTorchForSelected() {
     const run = activeNasRun.value;
     if (!run) {
       torchRunning.value = false;
-      message.warning("当前没有运行中的 NAS 推图会话");
+      message.warning("当前没有运行中的服务器推图会话");
       return;
     }
     const runAccounts = new Set(run.tokenIds || []);
@@ -1726,7 +1726,7 @@ async function useTorchForSelected() {
     );
     if (tokenIds.length === 0) {
       torchRunning.value = false;
-      message.warning("所选账号不在当前 NAS 推图会话中");
+      message.warning("所选账号不在当前服务器推图会话中");
       return;
     }
     try {
@@ -1738,7 +1738,7 @@ async function useTorchForSelected() {
       message.info("火把操作已排队，将在当前战斗结算后执行");
       await refreshNasStatus();
     } catch (error) {
-      message.error(`NAS 使用火把失败：${error.message}`);
+      message.error(`服务器使用火把失败：${error.message}`);
     } finally {
       torchRunning.value = false;
     }
@@ -1845,7 +1845,7 @@ async function refreshNasLogs(runId = activeNasRun.value?.runId) {
           time: new Date(entry.created_at).toLocaleTimeString(),
           tokenId: localId,
           tokenName:
-            entry.token_name || (localId ? getTokenName(localId) : "NAS"),
+            entry.token_name || (localId ? getTokenName(localId) : "服务器"),
           msg: entry.message || "",
           type:
             entry.level === "warn"
@@ -1874,17 +1874,17 @@ onMounted(() => {
     } catch (error) {
       addLog(
         "nas",
-        "NAS",
-        `同步 NAS 账号失败：${sanitizeError(error)}`,
+        "服务器",
+        `同步服务器账号失败：${sanitizeError(error)}`,
         "warning",
       );
-      message.warning(`同步 NAS 账号失败：${sanitizeError(error)}`);
+      message.warning(`同步服务器账号失败：${sanitizeError(error)}`);
     }
     await refreshNasStatus().catch((error) => {
       addLog(
         "nas",
-        "NAS",
-        `读取 NAS 推图状态失败：${sanitizeError(error)}`,
+        "服务器",
+        `读取服务器推图状态失败：${sanitizeError(error)}`,
         "warning",
       );
     });

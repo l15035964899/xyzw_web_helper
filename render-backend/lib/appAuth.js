@@ -58,7 +58,7 @@ export function createAppAuthMiddleware({
       safeEqual(credentials.username, username) &&
       safeEqual(credentials.password, password);
     if (!authenticated) {
-      res.set("WWW-Authenticate", 'Basic realm="XYZW NAS"');
+      res.set("WWW-Authenticate", 'Basic realm="XYZW Server"');
       return res.status(401).send("Authentication required");
     }
     req.appUserAuthenticated = true;

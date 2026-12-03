@@ -5,18 +5,18 @@ const process = require("node:process");
 
 function normalizeBaseUrl(value) {
   const input = String(value || "").trim();
-  if (!input) throw new Error("请输入 NAS 地址");
+  if (!input) throw new Error("请输入服务器地址");
   let url;
   try {
     url = new URL(input);
   } catch {
-    throw new Error("NAS 地址格式无效");
+    throw new Error("服务器地址格式无效");
   }
   if (!["http:", "https:"].includes(url.protocol)) {
-    throw new Error("NAS 地址只支持 HTTP 或 HTTPS");
+    throw new Error("服务器地址只支持 HTTP 或 HTTPS");
   }
   if (url.username || url.password) {
-    throw new Error("请不要把用户名或密码写入 NAS 地址");
+    throw new Error("请不要把用户名或密码写入服务器地址");
   }
   url.hash = "";
   url.search = "";
@@ -26,7 +26,7 @@ function normalizeBaseUrl(value) {
 
 function normalizeApiKey(value) {
   const apiKey = String(value || "").trim();
-  if (!apiKey) throw new Error("请输入 NAS API Key");
+  if (!apiKey) throw new Error("请输入服务器 API Key");
   return apiKey;
 }
 
@@ -37,13 +37,13 @@ function createConfigStore({ filePath, safeStorage }) {
       data = JSON.parse(await fs.readFile(filePath, "utf8"));
     } catch (error) {
       if (error?.code === "ENOENT") return null;
-      throw new Error("桌面端 NAS 配置读取失败");
+      throw new Error("桌面端服务器配置读取失败");
     }
     if (data?.version !== 1 || !data.baseUrl || !data.encryptedApiKey) {
-      throw new Error("桌面端 NAS 配置不完整，请重新设置");
+      throw new Error("桌面端服务器配置不完整，请重新设置");
     }
     if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error("系统安全存储不可用，无法读取 NAS API Key");
+      throw new Error("系统安全存储不可用，无法读取服务器 API Key");
     }
     try {
       const apiKey = safeStorage.decryptString(
@@ -54,7 +54,7 @@ function createConfigStore({ filePath, safeStorage }) {
         apiKey: normalizeApiKey(apiKey),
       };
     } catch {
-      throw new Error("NAS API Key 解密失败，请重新设置");
+      throw new Error("服务器 API Key 解密失败，请重新设置");
     }
   }
 
@@ -62,9 +62,9 @@ function createConfigStore({ filePath, safeStorage }) {
     const baseUrl = normalizeBaseUrl(input?.baseUrl);
     const candidate = String(input?.apiKey || "").trim();
     const apiKey = candidate || existing?.apiKey;
-    if (!apiKey) throw new Error("请输入 NAS API Key");
+    if (!apiKey) throw new Error("请输入服务器 API Key");
     if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error("系统安全存储不可用，无法保存 NAS API Key");
+      throw new Error("系统安全存储不可用，无法保存服务器 API Key");
     }
     const encryptedApiKey = safeStorage
       .encryptString(apiKey)

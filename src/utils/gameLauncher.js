@@ -336,27 +336,27 @@ export async function resolveGameBinBuffer(
       if (result?.ok) {
         const data = toArrayBuffer(result.data);
         if (data?.byteLength > 0) return data;
-        remoteError = "NAS 返回的 BIN 为空";
+        remoteError = "服务器返回的 BIN 为空";
       } else {
-        remoteError = result?.error || "从 NAS 读取 BIN 失败";
+        remoteError = result?.error || "从服务器读取 BIN 失败";
       }
     } catch (error) {
-      remoteError = error?.message || "从 NAS 读取 BIN 失败";
+      remoteError = error?.message || "从服务器读取 BIN 失败";
     }
   } else if (typeof getNasGameBin === "function") {
     try {
       const data = toArrayBuffer(await getNasGameBin(token));
       if (data?.byteLength > 0) return data;
-      remoteError = "NAS 返回的 BIN 为空";
+      remoteError = "服务器返回的 BIN 为空";
     } catch (error) {
-      remoteError = error?.message || "从 NAS 读取 BIN 失败";
+      remoteError = error?.message || "从服务器读取 BIN 失败";
     }
   }
 
   const local = toArrayBuffer(await getArrayBuffer?.(token.id));
   if (local?.byteLength > 0) return local;
   if (remoteError) {
-    throw new Error(`从 NAS 临时读取 BIN 失败：${remoteError}`);
+    throw new Error(`从服务器临时读取 BIN 失败：${remoteError}`);
   }
   return null;
 }

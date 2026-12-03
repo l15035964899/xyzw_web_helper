@@ -2001,7 +2001,7 @@ const openGame = async () => {
       getNasGameBin: fetchGameBinFromNas,
     });
     if (!binData) {
-      message.error("该账号在 NAS 和本机都没有可用的 BIN");
+      message.error("该账号在服务器和本机都没有可用的 BIN");
       return;
     }
     const { launch } = await prepareSingleGameLaunch({

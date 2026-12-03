@@ -7,7 +7,7 @@
       content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>连接 XYZW NAS</title>
+    <title>连接 XYZW 服务器</title>
     <style>
       :root {
         color-scheme: dark;
@@ -169,15 +169,15 @@
       <div class="brand">
         <div class="mark">X</div>
         <div>
-          <h1>连接 XYZW NAS</h1>
+          <h1>连接 XYZW 服务器</h1>
         </div>
       </div>
       <p class="subtitle">
         桌面客户端只负责界面和本地安全转发。账号、BIN、定时任务与日志继续保存在
-        NAS，关闭窗口不会影响定时任务。
+        服务器，关闭窗口不会影响定时任务。
       </p>
       <form id="form">
-        <label for="baseUrl">NAS 地址</label>
+        <label for="baseUrl">服务器地址</label>
         <input
           id="baseUrl"
           name="baseUrl"
@@ -190,7 +190,7 @@
           局域网可使用 HTTP；通过公网访问时建议使用有效的 HTTPS 地址。
         </div>
 
-        <label for="apiKey">NAS API Key</label>
+        <label for="apiKey">服务器 API Key</label>
         <input
           id="apiKey"
           name="apiKey"
@@ -214,7 +214,7 @@
         </div>
       </form>
       <div class="footer">
-        当前模式：NAS 连接版。定时任务在 NAS 上持续运行。
+        当前模式：服务器连接版。定时任务在服务器上持续运行。
       </div>
     </main>
     <script>
@@ -271,13 +271,15 @@
         if (busy) return;
         setBusy(true);
         tested = false;
-        setStatus("正在连接 NAS；首次使用时如出现“本地网络”提示，请选择允许…");
+        setStatus(
+          "正在连接服务器；首次使用时如出现“本地网络”提示，请选择允许…",
+        );
         try {
           const result = await window.xyzwDesktop.testConfig(payload());
           if (!result.ok) throw new Error(result.error || "连接失败");
           tested = true;
           setStatus(
-            `连接成功，NAS 中读取到 ${result.count ?? "未知"} 个账号。`,
+            `连接成功，服务器中读取到 ${result.count ?? "未知"} 个账号。`,
             "success",
           );
         } catch (error) {
@@ -291,7 +293,7 @@
         event.preventDefault();
         if (busy) return;
         setBusy(true);
-        setStatus("正在验证并保存 NAS 连接…");
+        setStatus("正在验证并保存服务器连接…");
         try {
           const result = await window.xyzwDesktop.saveConfig(payload());
           if (!result.ok) throw new Error(result.error || "保存失败");

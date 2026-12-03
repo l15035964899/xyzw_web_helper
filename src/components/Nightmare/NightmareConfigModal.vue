@@ -119,7 +119,7 @@
                       :options="memberSelectOptions(team, memberIndex)"
                       filterable
                       clearable
-                      placeholder="选择 NAS 账号"
+                      placeholder="选择服务器账号"
                       @update:value="onMemberChange(team)"
                     />
                   </td>
@@ -555,7 +555,7 @@ async function persist() {
     draft.value = sanitizeNightmareSettings(saved.nightmare);
     emit("saved", saved.nightmare);
     await refreshTeamStatus(activeTeamId.value, true);
-    message.success("十殿配置已保存到 NAS");
+    message.success("十殿配置已保存到服务器");
     return saved.nightmare;
   } catch (error) {
     message.error(`保存十殿配置失败：${error.message}`);
@@ -600,7 +600,7 @@ async function startTeam(team) {
   try {
     await startNightmareTeam(team.id);
     await refreshTeamStatus(team.id, true);
-    message.success("自动十殿已在 NAS 启动，请查看任务日志");
+    message.success("自动十殿已在服务器启动，请查看任务日志");
   } catch (error) {
     message.error(`启动自动十殿失败：${error.message}`);
   } finally {

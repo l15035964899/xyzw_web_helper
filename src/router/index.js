@@ -205,7 +205,7 @@ router.beforeEach(async (to, from, next) => {
   try {
     await ensureNasTokensHydrated(tokenStore);
   } catch (error) {
-    console.warn("从 NAS 恢复 Token 失败，将使用本机缓存:", error.message);
+    console.warn("从服务器恢复 Token 失败，将使用本机缓存:", error.message);
   }
 
   // 设置页面标题

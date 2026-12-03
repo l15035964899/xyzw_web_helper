@@ -10,7 +10,7 @@ function normalizedStatus(entry) {
 }
 
 /**
- * Select the newest task run from newest-first NAS log entries.
+ * Select the newest task run from newest-first server log entries.
  * Legacy logs without a run id fall back to the latest 200 task entries.
  */
 export function selectLastTaskRunLogs(entries = []) {

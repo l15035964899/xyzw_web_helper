@@ -33,7 +33,7 @@ async function request(path, options = {}) {
   const accessKey = getRemoteAccessKey();
   if (requiresAccess) {
     if (!accessKey) {
-      throw new RemoteBackendError("请先配置云端访问密钥", 401);
+      throw new RemoteBackendError("请先配置服务器访问密钥", 401);
     }
     headers["X-Remote-Access-Key"] = accessKey;
   }
@@ -61,7 +61,7 @@ async function request(path, options = {}) {
       const message =
         data?.error ||
         data?.message ||
-        `云端请求失败 (HTTP ${response.status})`;
+        `服务器请求失败 (HTTP ${response.status})`;
       throw new RemoteBackendError(message, response.status, data);
     }
     return data;
@@ -69,11 +69,11 @@ async function request(path, options = {}) {
     if (error instanceof RemoteBackendError) throw error;
     if (error?.name === "AbortError") {
       throw new RemoteBackendError(
-        "云端服务响应超时；请检查 NAS 后端和公网映射是否正常",
+        "服务器响应超时；请检查服务器后端和公网映射是否正常",
         408,
       );
     }
-    throw new RemoteBackendError(error?.message || "无法连接云端服务", 0);
+    throw new RemoteBackendError(error?.message || "无法连接服务器", 0);
   } finally {
     clearTimeout(timer);
   }

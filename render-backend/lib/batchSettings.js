@@ -71,7 +71,7 @@ function normalizeBlackMarketList(value) {
 }
 
 /**
- * Normalize the NAS-owned execution settings used by scheduled batch tasks.
+ * Normalize the server-owned execution settings used by scheduled batch tasks.
  */
 export function normalizeBatchSettings(input = {}) {
   const value = input && typeof input === "object" ? input : {};
@@ -116,7 +116,7 @@ export function normalizeBatchSettings(input = {}) {
 }
 
 /**
- * Merge NAS global execution settings with task-specific overrides.
+ * Merge server global execution settings with task-specific overrides.
  * Task options win for schedule-specific values such as club or recipient IDs.
  */
 export function applyBatchSettingsToTask(task, settings) {

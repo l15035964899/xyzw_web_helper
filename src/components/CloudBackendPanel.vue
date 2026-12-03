@@ -1,12 +1,11 @@
 <template>
-  <n-button size="small" type="info" @click="openPanel">云端任务</n-button>
+  <n-button size="small" type="info" @click="openPanel">服务器任务</n-button>
 
   <n-drawer v-model:show="showPanel" :width="720" placement="right">
-    <n-drawer-content title="NAS + Supabase 云端任务" closable>
+    <n-drawer-content title="服务器任务" closable>
       <n-space vertical :size="16">
         <n-alert type="warning" :bordered="false">
-          NAS 后端常驻运行定时任务，Supabase 保存任务与账号数据，Cloudflare
-          提供网页和管理接口。
+          服务器后端常驻运行定时任务，账号、任务配置和执行日志保存在服务器本地。
         </n-alert>
 
         <n-space align="center" justify="space-between">
@@ -32,7 +31,7 @@
 
         <n-empty
           v-if="!hasAccessKey"
-          description="配置访问密钥后才能查看和管理云端任务"
+          description="配置访问密钥后才能查看和管理服务器任务"
         />
 
         <template v-else>
@@ -53,7 +52,7 @@
               <n-descriptions-item label="Cron">
                 {{ task.cron_expr || task.cron_expression || "-" }}
               </n-descriptions-item>
-              <n-descriptions-item label="云端任务">
+              <n-descriptions-item label="服务器任务">
                 <n-space :size="4">
                   <n-tag
                     v-for="name in normalizeArray(task.selected_tasks)"
@@ -83,11 +82,11 @@
 
           <n-empty
             v-if="!loading && tasks.length === 0"
-            description="暂无云端任务"
+            description="暂无服务器任务"
           />
 
           <n-collapse>
-            <n-collapse-item title="最近云端日志" name="logs">
+            <n-collapse-item title="最近服务器日志" name="logs">
               <n-list v-if="logs.length > 0" hoverable>
                 <n-list-item v-for="entry in logs" :key="entry.id">
                   <n-space vertical :size="2">
@@ -121,20 +120,20 @@
   <n-modal v-model:show="showKeyModal">
     <n-card
       style="width: min(520px, 92vw)"
-      title="云端访问密钥"
+      title="服务器访问密钥"
       :bordered="false"
       size="small"
     >
       <n-space vertical>
         <n-alert type="info" :bordered="false">
-          该密钥只用于向 Cloudflare Worker 验证此浏览器的管理权限，不是游戏
-          Token 或 Supabase 密钥。
+          该密钥只用于验证此浏览器管理服务器的权限，不是游戏 Token，也不会作为
+          API Key 保存到账号数据中。
         </n-alert>
         <n-input
           v-model:value="accessKeyDraft"
           type="password"
           show-password-on="click"
-          placeholder="输入 Cloudflare 中配置的 REMOTE_ACCESS_KEY"
+          placeholder="输入服务器配置的 REMOTE_ACCESS_KEY"
           @keyup.enter="saveAccessKey"
         />
         <n-space justify="end">
@@ -177,7 +176,7 @@ const supportedTaskKeys = computed(
 const healthText = computed(() => {
   if (loading.value) return "正在连接";
   if (!health.value) return "未连接";
-  return health.value.status === "ok" ? "NAS 正常" : "状态异常";
+  return health.value.status === "ok" ? "服务器正常" : "状态异常";
 });
 const healthTagType = computed(() => {
   if (loading.value) return "info";
@@ -238,7 +237,7 @@ async function saveAccessKey() {
   accessKey.value = key;
   showKeyModal.value = false;
   await refresh();
-  if (!errorMessage.value) message.success("云端访问密钥已验证");
+  if (!errorMessage.value) message.success("服务器访问密钥已验证");
 }
 
 function toggleTask(task, enabled) {
@@ -248,7 +247,7 @@ function toggleTask(task, enabled) {
       const [updated] = await renderBackendApi.setTaskEnabled(task.id, enabled);
       if (updated) Object.assign(task, updated);
       await refresh();
-      message.success(`云端任务已${enabled ? "启用" : "暂停"}`);
+      message.success(`服务器任务已${enabled ? "启用" : "暂停"}`);
     } catch (error) {
       message.error(error.message);
     } finally {
@@ -258,9 +257,9 @@ function toggleTask(task, enabled) {
 
   if (enabled) {
     dialog.warning({
-      title: "启用云端定时任务",
+      title: "启用服务器定时任务",
       content:
-        "Render 将按 Cron 自动执行此任务。请确认 NAS 上相同任务已停用，否则可能重复领取、购买或战斗。",
+        "服务器将按 Cron 自动执行此任务。请确认没有其他实例同时运行相同任务，否则可能重复领取、购买或战斗。",
       positiveText: "确认启用",
       negativeText: "取消",
       onPositiveClick: apply,
@@ -272,7 +271,7 @@ function toggleTask(task, enabled) {
 
 function confirmRunTask(task) {
   dialog.warning({
-    title: "立即执行云端任务",
+    title: "立即执行服务器任务",
     content: `将立即对 ${normalizeArray(task.selected_tokens).length} 个游戏账号执行“${task.name}”。这会真实操作游戏账号。`,
     positiveText: "立即执行",
     negativeText: "取消",
@@ -280,7 +279,7 @@ function confirmRunTask(task) {
       runningTaskId.value = task.id;
       try {
         await renderBackendApi.runTask(task.id);
-        message.success(`任务“${task.name}”已提交到 Render`);
+        message.success(`任务“${task.name}”已提交到服务器`);
       } catch (error) {
         message.error(error.message);
       } finally {

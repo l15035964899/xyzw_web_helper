@@ -8,7 +8,7 @@ const serverSource = await readFile(
 );
 
 test("task execution automatically repairs a mismatched role before continuing", () => {
-  assert.match(serverSource, /检测到角色身份异常，正在使用 NAS BIN 自动修复/);
+  assert.match(serverSource, /检测到角色身份异常，正在使用服务器 BIN 自动修复/);
   assert.match(
     serverSource,
     /await repairTokenIdentityFromCredential\(token\)/,

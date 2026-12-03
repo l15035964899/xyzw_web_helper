@@ -78,10 +78,10 @@ function updateTrayStatus(status, detail = "") {
   if (!tray) return;
   const label =
     status === "online"
-      ? "NAS：在线"
+      ? "服务器：在线"
       : status === "offline"
-        ? "NAS：离线"
-        : "NAS：未连接";
+        ? "服务器：离线"
+        : "服务器：未连接";
   tray.setToolTip(`XYZW NAS Desktop · ${label}${detail ? ` · ${detail}` : ""}`);
   if (trayMenu) {
     const item = trayMenu.getMenuItemById("status");
@@ -97,7 +97,7 @@ async function checkNasHealth() {
     updateTrayStatus("online", `${result.count ?? 0} 个账号`);
   } catch (error) {
     updateTrayStatus("offline");
-    log(`NAS health check failed: ${error.message}`);
+    log(`Server health check failed: ${error.message}`);
   } finally {
     healthBusy = false;
   }
@@ -116,19 +116,19 @@ async function loadApplication() {
   if (!service || !window) return;
   if (!config) {
     await window.loadURL(setupUrl());
-    window.setTitle("连接 XYZW NAS");
+    window.setTitle("连接 XYZW 服务器");
     updateTrayStatus("unconfigured");
     return;
   }
   await window.loadURL(`${service.origin}/`);
-  window.setTitle("XYZW NAS 管理控制台");
+  window.setTitle("XYZW 服务器管理控制台");
   startHealthPolling();
 }
 
 async function showSettings() {
   if (!window) await createWindow();
   await window.loadURL(setupUrl());
-  window.setTitle("连接 XYZW NAS");
+  window.setTitle("连接 XYZW 服务器");
   window.show();
   window.focus();
 }
@@ -152,7 +152,7 @@ function createApplicationMenu() {
           {
             label: app.name,
             submenu: [
-              { label: "设置 NAS", click: showSettings },
+              { label: "设置服务器", click: showSettings },
               { type: "separator" },
               { role: "hide" },
               { role: "hideOthers" },
@@ -178,12 +178,12 @@ function createTray() {
   trayMenu = Menu.buildFromTemplate([
     {
       id: "status",
-      label: "NAS：未连接",
+      label: "服务器：未连接",
       enabled: false,
     },
     { type: "separator" },
     { label: "打开主界面", click: showWindow },
-    { label: "设置 NAS", click: showSettings },
+    { label: "设置服务器", click: showSettings },
     {
       label: "开机启动",
       type: "checkbox",
@@ -211,7 +211,7 @@ async function createWindow() {
     height: 900,
     minWidth: 1080,
     minHeight: 720,
-    title: "XYZW NAS 管理控制台",
+    title: "XYZW 服务器管理控制台",
     show: !smoke,
     autoHideMenuBar: true,
     backgroundColor: "#10151f",
@@ -275,7 +275,7 @@ function registerIpc() {
     } catch (error) {
       return {
         ok: false,
-        error: error.message || "NAS 连接测试失败",
+        error: error.message || "服务器连接测试失败",
       };
     }
   });
@@ -291,14 +291,14 @@ function registerIpc() {
     } catch (error) {
       return {
         ok: false,
-        error: error.message || "NAS 配置保存失败",
+        error: error.message || "服务器配置保存失败",
       };
     }
   });
   ipcMain.handle("desktop:open-app", async (event) => {
     assertTrustedSender(event);
     if (!config) {
-      return { ok: false, error: "请先完成 NAS 连接设置" };
+      return { ok: false, error: "请先完成服务器连接设置" };
     }
     await loadApplication();
     return { ok: true };
@@ -306,7 +306,7 @@ function registerIpc() {
   ipcMain.handle("desktop:get-game-bin", async (event, tokenId) => {
     assertTrustedSender(event);
     if (!config) {
-      return { ok: false, error: "请先完成 NAS 连接设置" };
+      return { ok: false, error: "请先完成服务器连接设置" };
     }
     try {
       const body = await fetchNasGameBin(config, tokenId);
@@ -320,7 +320,7 @@ function registerIpc() {
     } catch (error) {
       return {
         ok: false,
-        error: error.message || "从 NAS 读取账号 BIN 失败",
+        error: error.message || "从服务器读取账号 BIN 失败",
       };
     }
   });
@@ -402,8 +402,8 @@ async function bootstrap() {
   }
   if (startupError) {
     dialog.showErrorBox(
-      "NAS 连接配置需要更新",
-      `${startupError.message}\n请重新填写 NAS 地址和 API Key。`,
+      "服务器连接配置需要更新",
+      `${startupError.message}\n请重新填写服务器地址和 API Key。`,
     );
   }
   await loadApplication();

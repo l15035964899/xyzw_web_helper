@@ -13,10 +13,10 @@ const MAX_GAME_BIN_BYTES = 2 * 1024 * 1024;
 function normalizeBaseUrl(value) {
   const url = new URL(String(value || "").trim());
   if (!["http:", "https:"].includes(url.protocol)) {
-    throw new Error("NAS 地址只支持 HTTP 或 HTTPS");
+    throw new Error("服务器地址只支持 HTTP 或 HTTPS");
   }
   if (url.username || url.password) {
-    throw new Error("请不要把用户名或密码写入 NAS 地址");
+    throw new Error("请不要把用户名或密码写入服务器地址");
   }
   url.hash = "";
   url.search = "";
@@ -28,7 +28,7 @@ function buildNasTarget(baseUrl, requestUrl, prefix = "http://local.invalid") {
   const base = new URL(normalizeBaseUrl(baseUrl));
   const request = new URL(requestUrl, prefix);
   if (!request.pathname.startsWith("/api/")) {
-    throw new Error("Only NAS API paths can be proxied");
+    throw new Error("Only server API paths can be proxied");
   }
   const basePath = base.pathname.replace(/\/+$/, "");
   return new URL(
@@ -40,19 +40,19 @@ function buildNasTarget(baseUrl, requestUrl, prefix = "http://local.invalid") {
 function describeNasConnectionError(error) {
   const code = String(error?.code || "");
   if (["EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN"].includes(code)) {
-    return "当前网络无法到达 NAS。请先确认 NAS 已开机且未休眠、电脑与 NAS 在同一局域网，并关闭路由器的 AP 隔离；然后在“系统设置 → 隐私与安全性 → 本地网络”中允许本应用。若列表中暂时没有本应用，请重启 Mac 后再试";
+    return "当前网络无法到达服务器。请先确认服务器已开机、网络可达，并检查防火墙或云安全组是否允许该端口；如果是局域网访问，还需确认电脑与服务器在同一网络并关闭路由器的 AP 隔离";
   }
   if (code === "ECONNREFUSED") {
-    return "NAS 可以访问，但目标端口没有服务监听。请检查 3002 端口、Docker 容器和 NAS 地址";
+    return "服务器可以访问，但目标端口没有服务监听。请检查服务端口、Docker 容器和服务器地址";
   }
   if (["ENOTFOUND", "EAI_AGAIN"].includes(code)) {
-    return "无法解析 NAS 地址。请检查地址拼写、局域网 DNS 或改用 NAS 的 IP 地址";
+    return "无法解析服务器地址。请检查地址拼写、DNS 配置或改用服务器的 IP 地址";
   }
   if (code === "ETIMEDOUT") {
-    return "连接 NAS 超时。请检查 NAS 是否唤醒、网络是否稳定以及防火墙设置";
+    return "连接服务器超时。请检查服务器网络、端口映射以及防火墙设置";
   }
   if (code === "ECONNRESET") {
-    return "连接 NAS 后被重置。请检查反向代理、VPN 或防火墙设置";
+    return "连接服务器后被重置。请检查反向代理、VPN 或防火墙设置";
   }
   if (
     [
@@ -62,9 +62,9 @@ function describeNasConnectionError(error) {
       "ERR_TLS_CERT_ALTNAME_INVALID",
     ].includes(code)
   ) {
-    return "NAS 的 HTTPS 证书无效或与地址不匹配。请使用有效证书，或在局域网中改用 HTTP";
+    return "服务器的 HTTPS 证书无效或与地址不匹配。请使用有效证书，或按部署环境改用 HTTP";
   }
-  return error?.message || "连接 NAS 失败";
+  return error?.message || "连接服务器失败";
 }
 
 function probeNasOnce(config, { timeoutMs = 15000 } = {}) {
@@ -93,18 +93,18 @@ function probeNasOnce(config, { timeoutMs = 15000 } = {}) {
         });
         response.on("end", () => {
           if (response.statusCode === 401 || response.statusCode === 403) {
-            reject(new Error("NAS API Key 无效或权限不足"));
+            reject(new Error("服务器 API Key 无效或权限不足"));
             return;
           }
           if (response.statusCode < 200 || response.statusCode >= 300) {
-            reject(new Error(`NAS 返回 HTTP ${response.statusCode}`));
+            reject(new Error(`服务器返回 HTTP ${response.statusCode}`));
             return;
           }
           let tokens;
           try {
             tokens = JSON.parse(body);
           } catch {
-            reject(new Error("NAS 返回内容不是有效 JSON"));
+            reject(new Error("服务器返回内容不是有效 JSON"));
             return;
           }
           resolve({
@@ -115,7 +115,7 @@ function probeNasOnce(config, { timeoutMs = 15000 } = {}) {
       },
     );
     request.on("timeout", () => {
-      const error = new Error("连接 NAS 超时");
+      const error = new Error("连接服务器超时");
       error.code = "ETIMEDOUT";
       request.destroy(error);
     });
@@ -188,20 +188,20 @@ function fetchNasGameBinOnce(config, tokenId, { timeoutMs = 15000 } = {}) {
         });
         response.on("end", () => {
           if (response.statusCode === 401 || response.statusCode === 403) {
-            reject(new Error("NAS API Key 无效或权限不足"));
+            reject(new Error("服务器 API Key 无效或权限不足"));
             return;
           }
           if (response.statusCode === 404) {
-            reject(new Error("NAS 未保存该账号的 BIN，请重新同步账号"));
+            reject(new Error("服务器未保存该账号的 BIN，请重新同步账号"));
             return;
           }
           if (response.statusCode < 200 || response.statusCode >= 300) {
-            reject(new Error(`NAS 返回 HTTP ${response.statusCode}`));
+            reject(new Error(`服务器返回 HTTP ${response.statusCode}`));
             return;
           }
           const body = Buffer.concat(chunks);
           if (body.length === 0) {
-            reject(new Error("NAS 返回的 BIN 为空"));
+            reject(new Error("服务器返回的 BIN 为空"));
             return;
           }
           resolve(body);
@@ -209,7 +209,7 @@ function fetchNasGameBinOnce(config, tokenId, { timeoutMs = 15000 } = {}) {
       },
     );
     request.on("timeout", () => {
-      const error = new Error("连接 NAS 超时");
+      const error = new Error("连接服务器超时");
       error.code = "ETIMEDOUT";
       request.destroy(error);
     });

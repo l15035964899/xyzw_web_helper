@@ -5,6 +5,6 @@ const config = require("../electron-builder.cjs");
 test("macOS package declares the local network privacy purpose", () => {
   assert.match(
     config.mac.extendInfo.NSLocalNetworkUsageDescription,
-    /XYZW NAS/,
+    /XYZW 服务器/,
   );
 });

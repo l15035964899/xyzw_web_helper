@@ -377,7 +377,7 @@ export class PushRunner {
       this.identity = verifyTokenRoleIdentity(this.token, response);
     } catch (error) {
       if (!error.roleIdentityMismatch || !this.repairToken) throw error;
-      this.log("角色身份异常，正在使用 NAS BIN 自动修复", "warning");
+      this.log("角色身份异常，正在使用服务器 BIN 自动修复", "warning");
       this.client.disconnect();
       this.client = null;
       this.token = await this.repairToken(this.token);

@@ -9,7 +9,7 @@ const {
   probeNas,
 } = require("../nas.cjs");
 
-test("NAS targets preserve a configured base path and reject non-API paths", () => {
+test("server targets preserve a configured base path and reject non-API paths", () => {
   assert.equal(
     buildNasTarget(
       "http://nas.local:3002/xyzw/",
@@ -44,19 +44,19 @@ test("connection probe validates the API key and reports account count", async (
 test("network failures are translated into actionable Chinese messages", () => {
   assert.match(
     describeNasConnectionError({ code: "EHOSTUNREACH" }),
-    /无法到达 NAS.*本地网络/,
+    /无法到达服务器/,
   );
   assert.match(
     describeNasConnectionError({ code: "ECONNREFUSED" }),
-    /3002 端口/,
+    /服务端口/,
   );
   assert.match(
     describeNasConnectionError({ code: "ETIMEDOUT" }),
-    /连接 NAS 超时/,
+    /连接服务器超时/,
   );
 });
 
-test("desktop fetches one account BIN with its NAS API key", async (t) => {
+test("desktop fetches one account BIN with its server API key", async (t) => {
   const expected = Buffer.from([112, 108, 1, 2, 3]);
   const server = http.createServer((req, res) => {
     assert.equal(req.method, "POST");
@@ -80,7 +80,7 @@ test("desktop fetches one account BIN with its NAS API key", async (t) => {
   );
 });
 
-test("desktop reports a missing NAS BIN without exposing response bodies", async (t) => {
+test("desktop reports a missing server BIN without exposing response bodies", async (t) => {
   const server = http.createServer((_req, res) => {
     res.writeHead(404, { "Content-Type": "application/json" });
     res.end('{"error":"secret-body"}');

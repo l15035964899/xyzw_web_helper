@@ -67,7 +67,7 @@ async function startServer({
     try {
       target = buildNasTarget(config.baseUrl, req.url, origin);
     } catch {
-      sendText(res, 400, "Invalid NAS API request");
+      sendText(res, 400, "Invalid server API request");
       return;
     }
     const headers = cleanHeaders(req.headers);
@@ -104,11 +104,11 @@ async function startServer({
       },
     );
     upstream.setTimeout(90000, () =>
-      upstream.destroy(new Error("NAS API timeout")),
+      upstream.destroy(new Error("Server API timeout")),
     );
     upstream.on("error", (error) => {
-      log(`NAS API failed: ${error.code || error.message}`);
-      if (!res.headersSent) sendText(res, 502, "NAS connection failed");
+      log(`Server API failed: ${error.code || error.message}`);
+      if (!res.headersSent) sendText(res, 502, "Server connection failed");
       else res.destroy();
     });
     res.on("close", () => upstream.destroy());
@@ -144,7 +144,7 @@ async function startServer({
       if (decoded === "/api" || decoded.startsWith("/api/")) {
         const config = getNasConfig();
         if (!config?.baseUrl || !config?.apiKey) {
-          return sendText(res, 503, "NAS is not configured");
+          return sendText(res, 503, "Server is not configured");
         }
         return proxyNas(req, res, config);
       }

@@ -417,7 +417,7 @@ async function connectNightmareClients(
       } catch (error) {
         if (!error.roleIdentityMismatch) throw error;
         await addTaskRunLog?.(
-          `${activeToken.name}: 角色身份异常，正在使用 NAS BIN 自动修复`,
+          `${activeToken.name}: 角色身份异常，正在使用服务器 BIN 自动修复`,
           {
             type: "warning",
             taskType: "roleIdentity",
@@ -953,7 +953,7 @@ async function verifyRefreshedGameToken(token, refreshed) {
 async function repairTokenIdentityFromCredential(token) {
   const credential = await dataStore.getTokenRefreshCredential?.(token.id);
   if (!credential?.bin) {
-    const error = new Error("NAS 没有保存该账号可用于自动修复的 BIN");
+    const error = new Error("服务器没有保存该账号可用于自动修复的 BIN");
     error.code = "MISSING_REFRESH_CREDENTIAL";
     throw error;
   }
@@ -1470,7 +1470,7 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
         } catch (error) {
           if (error.roleIdentityMismatch && allowAutomaticRepair) {
             await addTaskRunLog(
-              `${token.name}: 检测到角色身份异常，正在使用 NAS BIN 自动修复`,
+              `${token.name}: 检测到角色身份异常，正在使用服务器 BIN 自动修复`,
               {
                 type: "warning",
                 taskType: "roleIdentity",
@@ -2908,7 +2908,7 @@ app.post("/api/tokens/:id/game-bin", async (req, res) => {
       req.params.id,
     );
     if (!credential?.bin) {
-      return res.status(404).json({ error: "NAS 未保存该账号的 BIN" });
+      return res.status(404).json({ error: "服务器未保存该账号的 BIN" });
     }
     const body = Buffer.isBuffer(credential.bin)
       ? credential.bin
@@ -3261,7 +3261,7 @@ let shuttingDown = false;
 async function shutdownPushCheckpoint(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  addLog("INFO", "server", `收到 ${signal}，保存 NAS 推图状态后退出`);
+  addLog("INFO", "server", `收到 ${signal}，保存服务器推图状态后退出`);
   try {
     await pushSessionManager.checkpoint();
   } finally {

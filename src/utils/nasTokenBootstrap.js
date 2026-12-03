@@ -32,7 +32,7 @@ function findLocalToken(tokens, account, roleId) {
 }
 
 /**
- * Reconcile NAS-owned accounts into the browser token cache by stable roleId.
+ * Reconcile server-owned accounts into the browser token cache by stable roleId.
  */
 export async function reconcileNasTokens({
   tokenStore,
@@ -40,7 +40,7 @@ export async function reconcileNasTokens({
     serverRequest(path, { ...loadServerConnection(), ...options }),
 }) {
   const accounts = await request("/api/tokens");
-  if (!Array.isArray(accounts)) throw new Error("NAS 账号响应格式错误");
+  if (!Array.isArray(accounts)) throw new Error("服务器账号响应格式错误");
   const tokenIdMap = {};
   let created = 0;
   let updated = 0;

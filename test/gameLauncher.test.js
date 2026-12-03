@@ -535,7 +535,7 @@ test("resolveMultiGameFrameMessage accepts only the matching same-origin iframe"
   );
 });
 
-test("resolveGameBinBuffer prefers the desktop NAS bridge and falls back locally", async () => {
+test("resolveGameBinBuffer prefers the desktop server bridge and falls back locally", async () => {
   const remote = Uint8Array.from([112, 108, 9, 8, 7]).buffer;
   const local = Uint8Array.from([112, 108, 1, 2]).buffer;
   assert.deepEqual(
@@ -562,7 +562,7 @@ test("resolveGameBinBuffer prefers the desktop NAS bridge and falls back locally
         desktopBridge: {
           getGameBin: async () => ({
             ok: false,
-            error: "NAS 未保存该账号的 BIN",
+            error: "服务器未保存该账号的 BIN",
           }),
         },
       },
@@ -571,7 +571,7 @@ test("resolveGameBinBuffer prefers the desktop NAS bridge and falls back locally
   );
 });
 
-test("resolveGameBinBuffer uses the web NAS channel and keeps local BIN as fallback", async () => {
+test("resolveGameBinBuffer uses the web server channel and keeps local BIN as fallback", async () => {
   const remote = Uint8Array.from([112, 108, 4, 3, 2]).buffer;
   const local = Uint8Array.from([112, 108, 8, 9]).buffer;
 
@@ -595,7 +595,7 @@ test("resolveGameBinBuffer uses the web NAS channel and keeps local BIN as fallb
       {
         getArrayBuffer: async () => local,
         getNasGameBin: async () => {
-          throw new Error("NAS 未保存该账号的 BIN");
+          throw new Error("服务器未保存该账号的 BIN");
         },
       },
     ),

@@ -28,7 +28,7 @@ module.exports = {
     identity: process.env.CSC_NAME || undefined,
     extendInfo: {
       NSLocalNetworkUsageDescription:
-        "用于连接您配置的 XYZW NAS，读取账号、定时任务和执行日志。",
+        "用于连接您配置的 XYZW 服务器，读取账号、定时任务和执行日志。",
     },
   },
   win: {

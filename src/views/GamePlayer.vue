@@ -11,7 +11,7 @@
       />
       <div v-if="fatal" class="game-error">
         <strong>游戏启动失败</strong>
-        <span>请返回后重新打开，系统会再次从 NAS 获取 BIN。</span>
+        <span>请返回后重新打开，系统会再次从服务器获取 BIN。</span>
       </div>
     </div>
   </div>

@@ -11,18 +11,18 @@ const batchDaily = await readFile(
   "utf8",
 );
 
-test("main push page keeps NAS and browser modes with NAS as default", () => {
+test("main push page keeps server and browser modes with server as default", () => {
   assert.match(
     pushingLevels,
     /localStorage\.getItem\("push-execution-mode"\) \|\| "nas"/,
   );
-  assert.match(pushingLevels, /<n-radio value="nas">NAS 推图<\/n-radio>/);
+  assert.match(pushingLevels, /<n-radio value="nas">服务器推图<\/n-radio>/);
   assert.match(pushingLevels, /<n-radio value="browser">浏览器<\/n-radio>/);
-  assert.match(pushingLevels, /开始 NAS 推图/);
-  assert.match(pushingLevels, /强制停止 NAS/);
+  assert.match(pushingLevels, /开始服务器推图/);
+  assert.match(pushingLevels, /强制停止服务器/);
 });
 
-test("NAS push controls cap concurrency at five and expose recovery settings", () => {
+test("server push controls cap concurrency at five and expose recovery settings", () => {
   assert.match(
     pushingLevels,
     /v-model:value="nasMaxConcurrent"[\s\S]*?:max="5"/,
@@ -49,7 +49,7 @@ test("NAS push controls cap concurrency at five and expose recovery settings", (
   );
 });
 
-test("NAS page is a control surface and never stops the run during unmount", () => {
+test("server push page is a control surface and never stops the run during unmount", () => {
   const unmount = pushingLevels.match(
     /onBeforeUnmount\(\(\) => \{([\s\S]*?)\n\}\);/,
   )?.[1];
@@ -58,6 +58,6 @@ test("NAS page is a control surface and never stops the run during unmount", () 
   assert.match(unmount, /clearInterval\(nasPollTimer\)/);
 });
 
-test("batch daily does not add a second NAS push entry", () => {
-  assert.doesNotMatch(batchDaily, /pushing\/runs|NAS 推图/i);
+test("batch daily does not add a second server push entry", () => {
+  assert.doesNotMatch(batchDaily, /pushing\/runs|(?:NAS|服务器) 推图/i);
 });

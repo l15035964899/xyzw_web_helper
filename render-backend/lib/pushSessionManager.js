@@ -142,7 +142,7 @@ export class PushSessionManager {
       await this._log(record, {
         level: "info",
         taskType: "pushingSession",
-        message: "NAS 重启后已恢复未停止的推图会话",
+        message: "服务器重启后已恢复未停止的推图会话",
       });
     }
     return restored;
@@ -205,7 +205,7 @@ export class PushSessionManager {
     await this._log(record, {
       level: "info",
       taskType: "pushingSession",
-      message: `创建 NAS 推图会话，共 ${ids.length} 个账号，最大并发 ${state.options.maxConcurrent}`,
+      message: `创建服务器推图会话，共 ${ids.length} 个账号，最大并发 ${state.options.maxConcurrent}`,
     });
     this._launch(record);
     return publicRuntimeState(record);

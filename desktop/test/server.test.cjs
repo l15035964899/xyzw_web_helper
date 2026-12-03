@@ -35,7 +35,7 @@ test("desktop server supports SPA routes and static assets", async (t) => {
   assert.match(asset.headers.get("content-type"), /javascript/);
 });
 
-test("desktop server rejects foreign origins and requires NAS configuration", async (t) => {
+test("desktop server rejects foreign origins and requires server configuration", async (t) => {
   const service = await staticFixture(t);
   assert.equal(
     (
@@ -52,7 +52,7 @@ test("desktop server rejects foreign origins and requires NAS configuration", as
   );
 });
 
-test("desktop server streams NAS API requests with the configured API key", async (t) => {
+test("desktop server streams server API requests with the configured API key", async (t) => {
   const received = [];
   const upstream = http.createServer((req, res) => {
     let body = "";

@@ -40,7 +40,7 @@ async function readResponseError(response) {
 }
 
 /**
- * Fetch one account BIN through the authenticated NAS web session.
+ * Fetch one account BIN through the authenticated server web session.
  * The response stays in memory and is never persisted by this transport.
  */
 export async function fetchGameBinFromNas(
@@ -52,9 +52,9 @@ export async function fetchGameBinFromNas(
   } = {},
 ) {
   const tokenId = resolveNasTokenId(token, storage);
-  if (!tokenId) throw new Error("账号 ID 无效，无法从 NAS 读取 BIN");
+  if (!tokenId) throw new Error("账号 ID 无效，无法从服务器读取 BIN");
   if (typeof fetchImpl !== "function") {
-    throw new TypeError("当前环境不支持从 NAS 读取 BIN");
+    throw new TypeError("当前环境不支持从服务器读取 BIN");
   }
 
   const baseUrl = String(connection?.baseUrl || "")
@@ -77,17 +77,17 @@ export async function fetchGameBinFromNas(
   if (!response.ok) {
     const detail = await readResponseError(response);
     if (response.status === 404) {
-      throw new Error(detail || "NAS 未保存该账号的 BIN");
+      throw new Error(detail || "服务器未保存该账号的 BIN");
     }
     if (response.status === 401 || response.status === 403) {
-      throw new Error("NAS 登录状态无效或无权读取该账号 BIN");
+      throw new Error("服务器登录状态无效或无权读取该账号 BIN");
     }
     throw new Error(
-      `NAS 返回 HTTP ${response.status}${detail ? `：${detail}` : ""}`,
+      `服务器返回 HTTP ${response.status}${detail ? `：${detail}` : ""}`,
     );
   }
 
   const data = await response.arrayBuffer();
-  if (!data?.byteLength) throw new Error("NAS 返回的 BIN 为空");
+  if (!data?.byteLength) throw new Error("服务器返回的 BIN 为空");
   return data;
 }

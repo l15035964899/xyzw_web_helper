@@ -133,7 +133,7 @@ test("sync uploads the local BIN as a private refresh credential", async () => {
   }
 });
 
-test("sync notice treats local BIN absence as informational when NAS is configured", () => {
+test("sync notice treats local BIN absence as informational when the server is configured", () => {
   const notice = buildTokenSyncNotice({
     created: 0,
     updated: 12,
@@ -148,11 +148,11 @@ test("sync notice treats local BIN absence as informational when NAS is configur
 
   assert.equal(notice.type, "info");
   assert.match(notice.message, /本机缺少 12 个 BIN/);
-  assert.match(notice.message, /NAS 自动刷新凭据 12\/12 已配置/);
+  assert.match(notice.message, /服务器自动刷新凭据 12\/12 已配置/);
   assert.doesNotMatch(notice.message, /自动刷新不可用/);
 });
 
-test("sync notice warns when NAS itself lacks refresh credentials", () => {
+test("sync notice warns when the server itself lacks refresh credentials", () => {
   const notice = buildTokenSyncNotice({
     created: 0,
     updated: 12,
@@ -164,7 +164,7 @@ test("sync notice warns when NAS itself lacks refresh credentials", () => {
   });
 
   assert.equal(notice.type, "warning");
-  assert.match(notice.message, /NAS 自动刷新凭据 0\/12/);
+  assert.match(notice.message, /服务器自动刷新凭据 0\/12/);
   assert.match(notice.message, /自动刷新不可用/);
 });
 
@@ -183,7 +183,7 @@ test("sync notice does not misreport local BIN gaps as account sync failures", (
   assert.doesNotMatch(notice.message, /Token 同步失败/);
 });
 
-test("sync notice warns when NAS credential status cannot be confirmed", () => {
+test("sync notice warns when server credential status cannot be confirmed", () => {
   const notice = buildTokenSyncNotice({
     created: 0,
     updated: 12,
@@ -193,7 +193,7 @@ test("sync notice warns when NAS credential status cannot be confirmed", () => {
   });
 
   assert.equal(notice.type, "warning");
-  assert.match(notice.message, /无法确认 NAS 自动刷新凭据状态/);
+  assert.match(notice.message, /无法确认服务器自动刷新凭据状态/);
   assert.match(notice.message, /status unavailable/);
 });
 

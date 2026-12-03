@@ -58,6 +58,18 @@ test("scheduled task list exposes the latest execution log after delete", () => 
   assert.match(batchDaily, /taskId:\s*task\.id,[\s\S]*?limit:\s*5000/);
 });
 
+test("scheduled task deletion requires confirmation with task details", () => {
+  assert.match(batchDaily, /confirmScheduledTaskDeletion\(task,/);
+  assert.match(
+    batchDaily,
+    /confirm:\s*\(options\)\s*=>\s*dialog\.warning\(options\)/,
+  );
+  assert.match(
+    batchDaily,
+    /onConfirm:\s*async\s*\(confirmedTask\)[\s\S]*?deleteServerSchedule\(confirmedTask\.id\)[\s\S]*?loadScheduledTasks\(\)/,
+  );
+});
+
 test("both task log views use the all, info, warn and error selector", () => {
   assert.match(
     batchDaily,

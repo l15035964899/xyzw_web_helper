@@ -23,7 +23,7 @@ function memoryStorage(values = {}) {
   };
 }
 
-test("web NAS token ids use serverAccountId before the persisted local-id map", () => {
+test("web server token ids use serverAccountId before the persisted local-id map", () => {
   const storage = memoryStorage({
     xyzw_nas_token_id_map: JSON.stringify({
       "local-map": "server-map",
@@ -47,7 +47,7 @@ test("web NAS token ids use serverAccountId before the persisted local-id map", 
   );
 });
 
-test("browser fetch reads one account BIN from NAS without JSON decoding", async () => {
+test("browser fetch reads one account BIN from the server without JSON decoding", async () => {
   const bytes = Uint8Array.from([112, 108, 1, 2, 3]);
   const calls = [];
   const storage = memoryStorage({
@@ -80,7 +80,7 @@ test("browser fetch reads one account BIN from NAS without JSON decoding", async
   assert.equal(calls[0].options.headers.Accept, "application/octet-stream");
 });
 
-test("browser fetch reports a missing NAS BIN without exposing a response body", async () => {
+test("browser fetch reports a missing server BIN without exposing a response body", async () => {
   await assert.rejects(
     gameBin.fetchGameBinFromNas(
       { id: "account-a" },
@@ -89,10 +89,11 @@ test("browser fetch reports a missing NAS BIN without exposing a response body",
         fetchImpl: async () => ({
           ok: false,
           status: 404,
-          text: async () => JSON.stringify({ error: "NAS 未保存该账号的 BIN" }),
+          text: async () =>
+            JSON.stringify({ error: "服务器未保存该账号的 BIN" }),
         }),
       },
     ),
-    /NAS 未保存该账号的 BIN/,
+    /服务器未保存该账号的 BIN/,
   );
 });

@@ -169,7 +169,7 @@ async function readNasRefreshCredentialSummary(request, serverTokens) {
 
 /**
  * Build a user-facing result that distinguishes local upload capability from
- * the authoritative NAS refresh-credential state.
+ * the authoritative server refresh-credential state.
  */
 export function buildTokenSyncNotice(result = {}) {
   const created = Number(result.created) || 0;
@@ -202,7 +202,7 @@ export function buildTokenSyncNotice(result = {}) {
   if (nasStatusError || nasMissing === null || nasMissing === undefined) {
     return {
       type: "warning",
-      message: `${summary}；无法确认 NAS 自动刷新凭据状态${
+      message: `${summary}；无法确认服务器自动刷新凭据状态${
         nasStatusError ? `（${nasStatusError}）` : ""
       }${localText}`,
     };
@@ -210,21 +210,21 @@ export function buildTokenSyncNotice(result = {}) {
   if (Number(nasMissing) > 0) {
     return {
       type: "warning",
-      message: `${summary}；NAS 自动刷新凭据 ${Number(nasConfigured) || 0}/${
+      message: `${summary}；服务器自动刷新凭据 ${Number(nasConfigured) || 0}/${
         Number(nasTotal) || 0
       }，仍缺少 ${Number(nasMissing)} 个，自动刷新不可用${localText}`,
     };
   }
   return {
     type: localMissing > 0 || uploadFailures > 0 ? "info" : "success",
-    message: `${summary}；NAS 自动刷新凭据 ${Number(nasConfigured) || 0}/${
+    message: `${summary}；服务器自动刷新凭据 ${Number(nasConfigured) || 0}/${
       Number(nasTotal) || 0
     } 已配置${localText}`,
   };
 }
 
 /**
- * Upsert browser-local tokens and their per-account settings into the NAS store.
+ * Upsert browser-local tokens and their per-account settings into the server store.
  * Existing server accounts are matched by roleId so task selections stay intact.
  * @param {object} options Sync inputs and API transport.
  * @param {Array} options.tokens Browser token records.
