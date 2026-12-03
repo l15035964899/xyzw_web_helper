@@ -6,6 +6,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [auto-nightmare.md](auto-nightmare.md) | 自动十殿、共享主力序列、跨周、可选层符咒和阵容恢复 |
+| [nightmare-auto-lottery.md](nightmare-auto-lottery.md) | 十殿挑战后的免费/付费抽奖、次数限制和结果重查 |
 | [weekly-gifts-and-logs.md](weekly-gifts-and-logs.md) | 十殿礼包、周常免费礼包、错误码和日志时间 |
 | [nas-batch-runtime.md](nas-batch-runtime.md) | NAS Cron、账号锁、租约、推图会话协调和持久化 |
 | [role-identity-and-token.md](role-identity-and-token.md) | 角色身份校验、BIN 续期和防串号 |
@@ -13,7 +14,7 @@
 | [daily-task-reliability.md](daily-task-reliability.md) | 每日任务、宝箱、黑市、功法残卷、竞技场清票和错误处理 |
 | [nas-auto-pushing.md](nas-auto-pushing.md) | NAS 原生自动推图、并发、自动恢复、持久化、账号让锁和手动火把 |
 | [monthly-progress-top-up.md](monthly-progress-top-up.md) | 月末钓鱼/竞技场补齐、胜负兼容和月末 Cron 守卫 |
-| [club-monthly-stores.md](club-monthly-stores.md) | 俱乐部盐晶商店、助威商店的月度查询和自动购买 |
+| [club-monthly-stores.md](club-monthly-stores.md) | 俱乐部月度商店补差、协议、限购和实机验证 |
 | [server-deployment.md](server-deployment.md) | 从 NAS 迁移到通用服务器的可行性、步骤和回滚 |
 | [server-branding.md](server-branding.md) | 服务器部署后用户可见的 NAS 文案统一 |
 | [future-roadmap.md](future-roadmap.md) | 仅记录尚未完成和待真实验收的事项 |

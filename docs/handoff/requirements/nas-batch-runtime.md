@@ -143,6 +143,8 @@ src/utils/logTypeFilter.js
 - 两侧执行日志均支持 `all / info / warn / error` 类型筛选
 - 月赛助威读取 Apex `stage=10` 决赛赛程，按 `endDate` 和
   `fightTime - 300` 判断开放时间；`lockTime` 只是竞猜锁盘时间
+- 删除定时任务前必须弹出确认框，明确显示任务名称、执行时间或 Cron，并说明
+  删除后不会删除游戏账号数据
 
 自动十殿必须单独成为一个定时任务。
 
@@ -199,3 +201,4 @@ node --test test/*.test.js
 - 上次执行日志按最新 `run_id` 分组
 - 日志筛选兼容 `success→info`、`warning→warn`
 - 月赛助威兼容当月第 5 个周日作为决赛日，并在开赛前 5 分钟准确截止
+- 删除定时任务确认框取消时不发送删除请求，确认后才删除并刷新列表

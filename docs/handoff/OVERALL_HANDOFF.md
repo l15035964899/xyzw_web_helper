@@ -80,7 +80,8 @@ origin/main = cf45acf
 
 | 功能 | 文档 | 当前状态 |
 | --- | --- | --- |
-| 自动十殿 | [auto-nightmare.md](requirements/auto-nightmare.md) | 已实现共享主力序列并真实通关单队 |
+| 自动十殿 | [auto-nightmare.md](requirements/auto-nightmare.md) | 自动挑战已实现；自动抽奖待协议确认 |
+| 自动十殿抽奖 | [nightmare-auto-lottery.md](requirements/nightmare-auto-lottery.md) | 已找到桌面端脚本，待抓取购买协议 |
 | 周常礼包与日志 | [weekly-gifts-and-logs.md](requirements/weekly-gifts-and-logs.md) | 招募周、宝箱周完成，江湖黑市周待抓包 |
 | NAS 调度与任务运行 | [nas-batch-runtime.md](requirements/nas-batch-runtime.md) | 已实现 |
 | 角色身份与 Token | [role-identity-and-token.md](requirements/role-identity-and-token.md) | 已实现并在线验证 |
@@ -88,9 +89,9 @@ origin/main = cf45acf
 | 日常任务可靠性 | [daily-task-reliability.md](requirements/daily-task-reliability.md) | 已实现主要修复 |
 | NAS 原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，协议、进度、结算和自动恢复均已真实验证 |
 | 月末活动补齐 | [monthly-progress-top-up.md](requirements/monthly-progress-top-up.md) | 已实现自适应竞技场补齐和月末执行守卫 |
-| 俱乐部月度商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 待抓取盐晶商店和助威商店购买协议 |
+| 俱乐部月度商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 已实现并完成测试账号真实购买验证 |
 | 服务器迁移 | [server-deployment.md](requirements/server-deployment.md) | 可行性评估完成，待目标服务器信息 |
-| 服务器界面文案 | [server-branding.md](requirements/server-branding.md) | 部署完成后把用户可见 NAS 文案替换为服务器 |
+| 服务器界面文案 | [server-branding.md](requirements/server-branding.md) | 已完成用户可见 NAS 文案替换；内部兼容标识保留 |
 | 后续路线 | [future-roadmap.md](requirements/future-roadmap.md) | 只记录尚未完成和待真实验收的事项 |
 
 需求目录另有 [索引](requirements/README.md)。
@@ -333,8 +334,10 @@ GET /api/tasks/runtime
 9. 共享主力序列已完成自动测试和单队真机验证，多队跨周仍需实机演练。
 10. NAS 推图已经支持自动恢复，但仍需持续观察长时间运行和未知业务码。
 11. 迁移服务器时必须先停止 NAS，不能允许两个实例同时连接同一批游戏账号。
-12. 俱乐部盐晶商店和助威商店不能复用当前固定购买四圣碎片的命令猜测实现。
+12. 俱乐部月度商店共用 `legion_storebuygoods` 命令，但商品 ID、物品 ID 和月限
+    必须继续使用已抓包映射，不能按四圣碎片商品 ID 推断。
 13. 服务器部署完成后只替换用户可见文案，内部 `nas` 标识和旧存储键暂时保留兼容。
+14. 自动十殿抽奖默认只能使用免费或赠送次数，付费抽奖必须单独显式开启。
 
 ## 12. 最终检查清单
 

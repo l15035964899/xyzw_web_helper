@@ -7,6 +7,7 @@
 需求详细设计：
 
 - [自动十殿](docs/handoff/requirements/auto-nightmare.md)
+- [自动十殿抽奖](docs/handoff/requirements/nightmare-auto-lottery.md)
 - [周常礼包与日志](docs/handoff/requirements/weekly-gifts-and-logs.md)
 - [NAS 调度与任务运行](docs/handoff/requirements/nas-batch-runtime.md)
 - [角色身份与 Token](docs/handoff/requirements/role-identity-and-token.md)
