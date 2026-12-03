@@ -42,6 +42,14 @@ role.roleId
 5. 修复成功才继续任务。
 6. 修复失败则停止该账号。
 
+任务首次 WebSocket 连接失败，或首次读取角色前连接关闭时，也执行同样的 BIN 恢复：
+
+1. 不重放任何游戏写操作。
+2. 使用服务器已保存的 BIN 调 `login/authuser`。
+3. 新 Token 必须通过 WebSocket 角色校验。
+4. 更新原 Token ID，不创建或删除服务器账号记录。
+5. 只重连并重试一次任务；仍失败则结束该账号。
+
 ## 3. BIN
 
 BIN 定义：
@@ -79,6 +87,12 @@ token-refresh-credentials.json
 - NAS 已配置 BIN 时，本机缺少只显示普通信息提示。
 - 只有 NAS 确实缺少 BIN、Token 同步失败或无法确认 NAS 状态时才显示警告。
 - 从 NAS 恢复账号时不下载 BIN，因此普通 NAS 账号同步不应被当作错误。
+- BIN 导入按账号名末尾的角色 ID 或 `expected_role_id` 识别同一角色，不能仅按 BIN
+  文件字节哈希判断。
+- 同一稳定角色只保留一个浏览器 Token；新 BIN 覆盖旧 Token 的凭据和登录态，
+  旧重复记录、IndexedDB BIN 和 ID 映射会自动清理。
+- 删除重复 Token 只要求 keeper 已同步到服务器且服务器已有可用 BIN，不再受其他
+  账号缺少本地 BIN 影响。
 
 ## 4. Token 自动刷新
 
@@ -100,7 +114,13 @@ PUT  /api/tokens/:id/refresh-credential
 
 ## 5. 重复角色
 
-预期角色重复的账号组必须整组阻止，不能猜测其中一个继续执行。
+服务器收到两个具有相同预期角色的账号时仍必须整组阻止，不能猜测其中一个继续执行。
+
+正常入口应在重复到达服务器前完成合并：
+
+- NAS hydration 和批量页面同步按稳定角色 ID 自动保留最新 Token。
+- 旧 Token 删除时同步清理 IndexedDB BIN 和 `xyzw_nas_token_id_map`。
+- 服务器账号 ID 保持不变，任务、账号锁和商店配置引用不会断开。
 
 这与十殿跨队伍业务重复不同：
 
@@ -140,6 +160,8 @@ render-backend/server.js
 src/stores/tokenStore.ts
 src/utils/serverTokenSync.js
 src/utils/nasTokenBootstrap.js
+src/views/TokenImport/SingleBinTokenForm.vue
+src/views/TokenImport/BinTokenForm.vue
 supabase/migrations/202611200001_role_identity_verification.sql
 ```
 
@@ -151,6 +173,7 @@ test/roleIdentityRepairWiring.test.js
 test/tokenRefresh.test.js
 test/serverTokenSync.test.js
 test/nasTokenBootstrap.test.js
+test/tokenBinDedupeUi.test.js
 ```
 
 ## 8. 验收
@@ -159,5 +182,8 @@ test/nasTokenBootstrap.test.js
 - BIN 修复成功后只执行修复后的同一角色。
 - 修复失败不能继续写操作。
 - 重复预期角色整组停止。
+- 同角色 BIN 重新导入会更新原本地 Token，不新增重复记录。
+- 页面恢复和批量同步会自动清理同角色旧本地 Token。
+- 服务器首次连接失败可使用存量 BIN 原地恢复并仅重试一次。
 - Token 刷新不能抢掉运行中的连接。
 - Token、`roleToken`、BIN 不能出现在日志或 API 响应中。
