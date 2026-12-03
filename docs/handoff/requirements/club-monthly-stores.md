@@ -149,10 +149,9 @@ render-backend/lib/clubStoreCatalog.js
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "clubStoreProfiles": {
     "<serverAccountId>": {
-      "enabled": true,
       "items": [
         {
           "goodsId": 8,
@@ -189,7 +188,8 @@ render-backend/lib/clubStoreCatalog.js
 - `maxUnitPrice` 可选；配置目录价格高于上限时跳过该商品，不调用购买。
 - `currencyBudgets` 可选，按 `weekly` / `monthly` 周期再按货币物品 ID 设置；
   当前周期累计消耗不得超过对应预算。
-- `enabled=false` 表示保留配置但暂停该账号，不删除商品选择。
+- profile 不保存账号启停状态；任务选择的账号决定参与账号。
+- 旧版本中的 `enabled` 字段在规范化时删除，不再影响购买。
 
 ### 5.2 配置来源与优先级
 
@@ -225,7 +225,7 @@ PATCH /api/batch-settings  { clubStoreProfiles }
 批量日常顶部已提供“俱乐部商店配置”入口，点击后打开“俱乐部商店账号配置”弹窗：
 
 1. 默认加载服务器中的全部账号，不依赖批量日常账号勾选。
-2. 每个账号显示启用开关和已选商品数。
+2. 每个账号只显示已选商品数，不再提供账号级启停开关。
 3. 账号使用顶部标签切换，账号内部再用 `盐锭 / 助威 / 金盐宝 / 盐晶`
    四个小标签页切换商店；只显示当前选中商店的商品。
 4. 当前商店商品采用双列布局，每个商品提供启用复选框、目标数量、官方限购、每次数量和单价。
@@ -280,7 +280,7 @@ PATCH /api/batch-settings  { clubStoreProfiles }
 ### 5.7 测试与验收
 
 - 两个账号选择不同商品时，发送的目标集合完全独立：已覆盖。
-- 空配置或 `enabled=false` 的账号不发送购买请求：已覆盖。
+- 空配置账号不发送购买请求；旧 `enabled=false` 配置按启用处理：已覆盖。
 - 目标数量超过官方限购时保存失败或按明确规则截断，不能静默超限。
 - 未知 `goodsId`、重复商品、无效预算被保存接口拒绝。
 - 已满限购、接口业务错误或货币不足只影响对应商品/账号。
@@ -339,7 +339,7 @@ clubWeeklyStorePurchase
 6. 已整理 4 个商店、21 个商品的完整目录，并提供通用目标构造与购买执行器。
 7. 已完成按账号 profile、配置弹窗、目标数量、预算校验和旧任务兼容。
 8. 已完成 4 个商店小标签页界面，并部署到
-   `ghcr.io/l15035964899/xyzw-nas-all:99fb1b7-store-monthly-weekly`。
+   `ghcr.io/l15035964899/xyzw-nas-all:c4b0e2d-store-profile-v2`。
 9. 部署后健康检查正常，12 个账号启用、12 个定时任务启用，无运行任务或账号锁。
 10. 已拆分俱乐部月度和周度任务，分别读取后三个商店和盐锭商店。
 

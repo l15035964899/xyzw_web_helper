@@ -3,10 +3,11 @@
 > 更新时间：2026-12-03 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 本次功能提交：`99fb1b7`
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:99fb1b7-store-monthly-weekly`
+> 本次功能提交：`c4b0e2d`
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:c4b0e2d-store-profile-v2`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
-> 镜像说明：当前镜像包含俱乐部商店按账号配置、4 个商店小标签页，以及月度/周度双任务；
+> 镜像说明：当前镜像包含俱乐部商店按账号配置、4 个商店小标签页、月度/周度双任务，
+> 以及由任务账号选择驱动的购买范围；
 > 后续服务器迁移应使用对应提交重新构建不可变镜像。
 
 ## 0. 文档定位
@@ -28,7 +29,7 @@
 | --- | --- |
 | NAS | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:99fb1b7-store-monthly-weekly` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:c4b0e2d-store-profile-v2` |
 | 存储 | `STORE_MODE=local` |
 | 健康接口 | `status=ok`、`activeCrons=12` |
 | NAS 账号 | 12 个，全部启用 |

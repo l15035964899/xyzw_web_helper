@@ -3,7 +3,7 @@
 > 状态：自动挑战已实现并部署；自动十殿抽奖待实现
 > 实现提交：`3e40df5`、`f6656c7`、`619516e`
 > 最近集成提交：`879203e`
-> 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:99fb1b7-store-monthly-weekly`
+> 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:c4b0e2d-store-profile-v2`
 > 入口：批量日常 → 十殿配置
 > 核心文件：`render-backend/lib/nightmareRunner.js`
 > 自动抽奖需求：[nightmare-auto-lottery.md](nightmare-auto-lottery.md)
