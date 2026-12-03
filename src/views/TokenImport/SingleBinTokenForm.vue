@@ -103,6 +103,10 @@ import { reactive, ref } from "vue";
 
 import useIndexedDB from "@/hooks/useIndexedDB";
 import { useTokenStore } from "@/stores/tokenStore";
+import {
+  expectedRoleIdFromToken,
+  findTokenByExpectedRole,
+} from "@/utils/roleIdentity";
 import { getTokenId, transformToken } from "@/utils/token";
 
 const $emit = defineEmits(["cancel", "ok"]);
@@ -131,6 +135,8 @@ const roleList = ref<
     server: string;
     wsUrl: string;
     importMethod: string;
+    roleId?: string | number | null;
+    expectedRoleId?: string | null;
   }>
 >([]);
 
@@ -142,7 +148,7 @@ const initName = (fileName: string) => {
   const binRes = fileName.match(/^bin-(.*?)服-([0-2])-(\d{6,12})-(.*)\.bin$/);
   console.log(binRes);
   if (binRes) {
-    importForm.name = `${binRes[1]}_${binRes[2]}_${binRes[4]}`;
+    importForm.name = `${binRes[4]}-${binRes[2]}-${binRes[3]}`;
     return {
       server: binRes[1],
       roleIndex: binRes[2],
@@ -168,32 +174,51 @@ const uploadBin = (binFile: File) => {
       // console.log('转换Token:', userToken);
       const tokenId = getTokenId(userToken);
       const roleToken = await transformToken(userToken);
-      const roleName = roleMeta.roleName || binFile.name.split(".")?.[0] || "";
+      const roleName =
+        importForm.name ||
+        roleMeta.roleName ||
+        binFile.name.split(".")?.[0] ||
+        "";
+      const expectedRoleId =
+        String(roleMeta.roleId || "").trim() ||
+        expectedRoleIdFromToken({ name: roleName });
+      const existingToken = findTokenByExpectedRole(tokenStore.gameTokens, {
+        id: tokenId,
+        name: roleName,
+        expectedRoleId,
+      });
+      const storageId = existingToken?.id || tokenId;
       // 刷新indexDB数据库token数据
-      const saved = await storeArrayBuffer(tokenId, userToken);
+      const saved = await storeArrayBuffer(storageId, userToken);
       if (!saved) {
         message.error("保存BIN数据到IndexedDB失败");
         return;
       }
 
-      // 上传列表中发现已存在的重复名称，提示消息
-      if (roleList.value.some((role) => role.id === tokenId)) {
-        message.error("上传列表中已存在同名角色! ");
+      if (
+        roleList.value.some(
+          (role) =>
+            role.id === storageId ||
+            (expectedRoleId &&
+              expectedRoleIdFromToken(role) === expectedRoleId),
+        )
+      ) {
+        message.error("上传列表中已存在同一角色");
         return;
       }
-      // 检查待上传的角色是否已在tokenStore中存在
-      const existingToken = tokenStore.gameTokens.find((t) => t.id === tokenId);
       if (existingToken) {
-        message.warning(`角色"${roleName}"已存在，将更新该角色的Token`);
+        message.warning(`角色"${roleName}"已存在，将合并旧 Token 并更新凭据`);
       }
       message.success("Token读取成功，请检查角色名称等信息后提交");
       roleList.value.push({
-        id: tokenId,
+        id: storageId,
         token: roleToken,
         name: roleName,
         server: `${roleMeta.server}${roleMeta.roleIndex}` || "",
         wsUrl: importForm.wsUrl || "",
         importMethod: "bin",
+        roleId: roleMeta.roleId || null,
+        expectedRoleId,
       });
     };
     reader.onerror = () => {
@@ -209,21 +234,35 @@ const handleImport = async () => {
     message.error("请先上传bin文件！");
     return;
   }
-  roleList.value.forEach((role) => {
-    // tokenStore.gameTokens中发现已存在的重复名称，则移出token后重新添加
-    const gameToken = tokenStore.gameTokens.find((t) => t.id === role.id);
+  for (const role of roleList.value) {
+    const expectedRoleId = expectedRoleIdFromToken(role);
+    const gameToken =
+      findTokenByExpectedRole(tokenStore.gameTokens, role) ||
+      tokenStore.gameTokens.find((token) => token.id === role.id);
+    const keeperId = gameToken?.id || role.id;
     if (gameToken) {
-      console.log("移除同名token:", gameToken);
-      // tokenStore.removeToken(gameToken.id);
       tokenStore.updateToken(gameToken.id, {
         ...role,
+        id: keeperId,
+        expectedRoleId,
       });
     } else {
       tokenStore.addToken({
         ...role,
+        expectedRoleId,
       });
     }
-  });
+    if (expectedRoleId) {
+      const duplicates = tokenStore.gameTokens.filter(
+        (token) =>
+          token.id !== keeperId &&
+          expectedRoleIdFromToken(token) === expectedRoleId,
+      );
+      for (const duplicate of duplicates) {
+        await tokenStore.removeToken(duplicate.id);
+      }
+    }
+  }
   console.log("当前Token列表:", tokenStore.gameTokens);
   message.success("Token添加成功");
   roleList.value = [];

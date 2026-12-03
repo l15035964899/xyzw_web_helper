@@ -5894,12 +5894,8 @@ const syncAccountsToNas = ({ quiet = false } = {}) => {
           (await getRefreshCredentialBin(token.id)) ||
           (await getRefreshCredentialBin(token.name)),
       });
-      if (
-        !result.failed &&
-        !result.refreshCredentialsMissing &&
-        !result.refreshCredentialsFailed
-      ) {
-        for (const duplicate of result.localDuplicates || []) {
+      for (const duplicate of result.localDuplicates || []) {
+        if (duplicate.removable) {
           await tokenStore.removeToken(duplicate.id);
           delete nasTokenIdMap.value[duplicate.id];
         }

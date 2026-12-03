@@ -247,6 +247,12 @@ export const useTokenStore = defineStore("tokens", () => {
       combUser: tokenData.combUser || null,
       serverId: tokenData.serverId ?? null,
       roleId: tokenData.roleId ?? null,
+      expectedRoleId: tokenData.expectedRoleId ?? null,
+      lastVerifiedRoleId: tokenData.lastVerifiedRoleId ?? null,
+      roleIdentityVerifiedAt: tokenData.roleIdentityVerifiedAt ?? null,
+      roleIdentityError: tokenData.roleIdentityError ?? null,
+      serverAccountId: tokenData.serverAccountId,
+      nasSyncedAt: tokenData.nasSyncedAt,
       roleIndex: tokenData.roleIndex ?? null,
     };
 

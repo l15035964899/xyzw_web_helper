@@ -1928,12 +1928,8 @@ const goToBatchDaily = async () => {
       getRefreshCredential: async (token) =>
         (await getArrayBuffer(token.id)) || (await getArrayBuffer(token.name)),
     });
-    if (
-      !result.failed &&
-      !result.refreshCredentialsMissing &&
-      !result.refreshCredentialsFailed
-    ) {
-      for (const duplicate of result.localDuplicates || []) {
+    for (const duplicate of result.localDuplicates || []) {
+      if (duplicate.removable) {
         await tokenStore.removeToken(duplicate.id);
       }
     }

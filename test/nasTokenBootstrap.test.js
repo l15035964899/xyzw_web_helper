@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as roleIdentity from "../src/utils/roleIdentity.js";
+import { dedupeLocalTokenRecords } from "../src/utils/serverTokenSync.js";
 import { loadModule } from "./helpers/loadModule.js";
 
 function storage() {
@@ -26,6 +27,7 @@ test("NAS accounts reconcile by roleId without duplicating local tokens", async 
       },
       "./serverTokenSync.js": {
         decodeLocalTokenPayload: (value) => JSON.parse(value),
+        dedupeLocalTokenRecords,
       },
       "./roleIdentity.js": roleIdentity,
     },
@@ -89,4 +91,89 @@ test("NAS accounts reconcile by roleId without duplicating local tokens", async 
     JSON.parse(localStorage.getItem("daily-settings:server-b")),
     { towerFormation: 3 },
   );
+});
+
+test("NAS hydration removes stale local tokens with the same stable role", async () => {
+  const localStorage = storage();
+  const module = await loadModule(
+    new URL("../src/utils/nasTokenBootstrap.js", import.meta.url),
+    {
+      "@/api/serverTasks": {
+        loadServerConnection: () => ({}),
+        serverRequest: async (_path, options) => options,
+      },
+      "./serverTaskToken.js": {
+        createBrowserTokenValue: (payload) => JSON.stringify(payload),
+      },
+      "./serverTokenSync.js": {
+        decodeLocalTokenPayload: (value) => JSON.parse(value),
+        dedupeLocalTokenRecords,
+      },
+      "./roleIdentity.js": roleIdentity,
+    },
+    { localStorage },
+  );
+  const oldIssued = 1_800_000_000_000;
+  const tokens = [
+    {
+      id: "old",
+      name: "安～-0-105554675",
+      roleId: 75175818,
+      token: JSON.stringify({
+        roleToken: "old",
+        roleId: 75175818,
+        connId: oldIssued,
+      }),
+    },
+    {
+      id: "new",
+      name: "安～-0-105554675",
+      roleId: 75175818,
+      token: JSON.stringify({
+        roleToken: "new",
+        roleId: 75175818,
+        connId: oldIssued + 10_000,
+      }),
+    },
+  ];
+  const tokenStore = {
+    get gameTokens() {
+      return tokens;
+    },
+    updateToken(id, patch) {
+      Object.assign(
+        tokens.find((token) => token.id === id),
+        patch,
+      );
+      return true;
+    },
+    addToken(token) {
+      tokens.push({ ...token, createdAt: "now" });
+      return tokens.at(-1);
+    },
+    async removeToken(id) {
+      const index = tokens.findIndex((token) => token.id === id);
+      if (index >= 0) tokens.splice(index, 1);
+      return true;
+    },
+  };
+  const result = await module.reconcileNasTokens({
+    tokenStore,
+    request: async () => [
+      {
+        id: "server-a",
+        roleId: 75175818,
+        expected_role_id: "105554675",
+        name: "安～-0-105554675",
+        token: JSON.stringify({ roleToken: "server", roleId: 75175818 }),
+      },
+    ],
+  });
+
+  assert.deepEqual(
+    tokens.map((token) => token.id),
+    ["new"],
+  );
+  assert.equal(result.duplicatesRemoved, 1);
+  assert.equal(result.tokenIdMap.new, "server-a");
 });

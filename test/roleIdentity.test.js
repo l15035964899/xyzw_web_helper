@@ -3,25 +3,35 @@ import test from "node:test";
 import {
   expectedRoleIdFromToken as expectedBackendRoleId,
   findDuplicateExpectedRoles as findBackendDuplicates,
+  findTokenByExpectedRole as findBackendToken,
   verifyTokenRoleIdentity as verifyBackendIdentity,
 } from "../render-backend/lib/roleIdentity.js";
 import {
   expectedRoleIdFromToken as expectedBrowserRoleId,
   findDuplicateExpectedRoles as findBrowserDuplicates,
+  findTokenByExpectedRole as findBrowserToken,
   verifyTokenRoleIdentity as verifyBrowserIdentity,
 } from "../src/utils/roleIdentity.js";
 
-for (const [label, expectedRoleId, findDuplicates, verifyIdentity] of [
+for (const [
+  label,
+  expectedRoleId,
+  findDuplicates,
+  findToken,
+  verifyIdentity,
+] of [
   [
     "browser",
     expectedBrowserRoleId,
     findBrowserDuplicates,
+    findBrowserToken,
     verifyBrowserIdentity,
   ],
   [
     "backend",
     expectedBackendRoleId,
     findBackendDuplicates,
+    findBackendToken,
     verifyBackendIdentity,
   ],
 ]) {
@@ -40,6 +50,29 @@ for (const [label, expectedRoleId, findDuplicates, verifyIdentity] of [
         roleId: 75758961,
       }),
       "82539560",
+    );
+  });
+
+  test(`${label} identity finds an existing token by stable role`, () => {
+    const existing = {
+      id: "existing",
+      name: "账号-0-82539560",
+      roleId: 75758961,
+    };
+    assert.equal(
+      findToken([existing], {
+        id: "new-bin-hash",
+        name: "账号-0-82539560",
+        roleId: 999,
+      }),
+      existing,
+    );
+    assert.equal(
+      findToken([existing], {
+        id: "new-bin-hash",
+        name: "另一个账号-0-82539561",
+      }),
+      null,
     );
   });
 

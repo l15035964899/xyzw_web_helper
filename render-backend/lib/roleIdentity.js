@@ -18,6 +18,16 @@ export function expectedRoleIdFromToken(token) {
   );
 }
 
+export function findTokenByExpectedRole(tokens = [], candidate) {
+  const expectedRoleId = expectedRoleIdFromToken(candidate);
+  if (!expectedRoleId) return null;
+  return (
+    tokens.find(
+      (token) => expectedRoleIdFromToken(token) === expectedRoleId,
+    ) || null
+  );
+}
+
 export function actualRoleIdFromRoleInfo(response) {
   const role =
     response?.role ?? response?.data?.role ?? response?.roleInfo ?? response;

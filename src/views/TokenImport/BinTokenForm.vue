@@ -102,6 +102,10 @@ import {
   getRoleBinFileName,
 } from "@/utils/binFile";
 import { g_utils } from "@/utils/bonProtocol";
+import {
+  expectedRoleIdFromToken,
+  findTokenByExpectedRole,
+} from "@/utils/roleIdentity";
 import { getServerList, getTokenId, transformToken } from "@/utils/token";
 
 const $emit = defineEmits(["cancel", "ok"]);
@@ -137,6 +141,7 @@ const roleList = ref<
     roleIndex?: number;
     wsUrl: string;
     importMethod: string;
+    expectedRoleId?: string | null;
   }>
 >([]);
 const serverListData = ref<any[]>([]);
@@ -174,12 +179,6 @@ const addSelectedRole = async (roleInfo: any) => {
     const roleToken = await transformToken(newBinBuffer);
     const roleName = roleInfo.name || `角色_${roleInfo.roleId}`;
 
-    // 刷新indexDB数据库token数据 (保存原始bin)
-    const saved = await storeArrayBuffer(tokenId, newBinBuffer);
-    if (!saved) {
-      throw new Error("保存BIN数据到IndexedDB失败，请检查浏览器存储空间或权限");
-    }
-
     let sid = Number(roleInfo.serverId);
     let roleIndex = 0;
     if (sid >= 2000000) {
@@ -197,10 +196,25 @@ const addSelectedRole = async (roleInfo: any) => {
       .replace(/\{index\}/g, () => String(roleIndex))
       .replace(/\{id\}/g, () => String(roleInfo.roleId))
       .replace(/\{server\}/g, () => `${String(serverNum)}服`);
+    const expectedRoleId = expectedRoleIdFromToken({ name: finalName });
+    const existingToken = findTokenByExpectedRole(tokenStore.gameTokens, {
+      id: tokenId,
+      name: finalName,
+      expectedRoleId,
+    });
+    const storageId = existingToken?.id || tokenId;
 
-    // 检查是否已存在相同配置 (根据角色名称和roleId)
+    // 刷新indexDB数据库token数据 (保存原始bin)
+    const saved = await storeArrayBuffer(storageId, newBinBuffer);
+    if (!saved) {
+      throw new Error("保存BIN数据到IndexedDB失败，请检查浏览器存储空间或权限");
+    }
+
     const exists = roleList.value.some(
-      (r) => r.roleId === roleInfo.roleId && r.name === finalName,
+      (role) =>
+        role.id === storageId ||
+        (expectedRoleId &&
+          expectedRoleIdFromToken(role) === expectedRoleId),
     );
 
     if (exists) {
@@ -209,7 +223,7 @@ const addSelectedRole = async (roleInfo: any) => {
     }
 
     roleList.value.push({
-      id: tokenId,
+      id: storageId,
       roleId: roleInfo.roleId,
       token: roleToken,
       name: finalName,
@@ -217,9 +231,14 @@ const addSelectedRole = async (roleInfo: any) => {
       roleIndex,
       wsUrl: importForm.wsUrl || "",
       importMethod: "bin",
+      expectedRoleId,
     });
 
-    message.success(`已添加角色: ${finalName}`);
+    message.success(
+      existingToken
+        ? `已合并已有角色: ${finalName}`
+        : `已添加角色: ${finalName}`,
+    );
   } catch (e: any) {
     console.error("添加角色失败", e);
     message.error(`添加角色失败: ${e.message}`);
@@ -284,21 +303,35 @@ const handleImport = async () => {
     message.error("请先上传bin文件！");
     return;
   }
-  roleList.value.forEach((role) => {
-    // tokenStore.gameTokens中发现已存在的重复名称，则移出token后重新添加
-    const gameToken = tokenStore.gameTokens.find((t) => t.id === role.id);
+  for (const role of roleList.value) {
+    const expectedRoleId = expectedRoleIdFromToken(role);
+    const gameToken =
+      findTokenByExpectedRole(tokenStore.gameTokens, role) ||
+      tokenStore.gameTokens.find((token) => token.id === role.id);
+    const keeperId = gameToken?.id || role.id;
     if (gameToken) {
-      console.log("移除同名token:", gameToken);
-      // tokenStore.removeToken(gameToken.id);
       tokenStore.updateToken(gameToken.id, {
         ...role,
+        id: keeperId,
+        expectedRoleId,
       });
     } else {
       tokenStore.addToken({
         ...role,
+        expectedRoleId,
       });
     }
-  });
+    if (expectedRoleId) {
+      const duplicates = tokenStore.gameTokens.filter(
+        (token) =>
+          token.id !== keeperId &&
+          expectedRoleIdFromToken(token) === expectedRoleId,
+      );
+      for (const duplicate of duplicates) {
+        await tokenStore.removeToken(duplicate.id);
+      }
+    }
+  }
   console.log("当前Token列表:", tokenStore.gameTokens);
   message.success("Token添加成功");
   roleList.value = [];

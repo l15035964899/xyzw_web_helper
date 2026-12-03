@@ -133,6 +133,75 @@ test("sync uploads the local BIN as a private refresh credential", async () => {
   }
 });
 
+test("duplicate cleanup does not depend on unrelated local BIN gaps", async () => {
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => null };
+  try {
+    const oldIssued = 1_800_000_000_000;
+    const server = [
+      {
+        id: "server-a",
+        expected_role_id: "105554675",
+        name: "安～-0-105554675",
+        enabled: true,
+      },
+    ];
+    const request = async (path, options = {}) => {
+      if (path === "/api/tokens" && !options.method) return [...server];
+      if (path === "/api/token-refresh/status") {
+        return {
+          tokens: [
+            {
+              token_id: "server-a",
+              refresh_credential_configured: true,
+            },
+          ],
+        };
+      }
+      if (path.startsWith("/api/tokens/") && options.method === "PATCH") {
+        return [{ ...server[0], ...options.body }];
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    };
+    const result = await syncLocalTokensToServer({
+      tokens: [
+        {
+          id: "old",
+          name: "安～-0-105554675",
+          roleId: 75175818,
+          token: JSON.stringify({
+            roleToken: "old",
+            roleId: 75175818,
+            connId: oldIssued,
+          }),
+        },
+        {
+          id: "new",
+          name: "安～-0-105554675",
+          roleId: 75175818,
+          token: JSON.stringify({
+            roleToken: "new",
+            roleId: 75175818,
+            connId: oldIssued + 10_000,
+          }),
+        },
+      ],
+      request,
+      getRefreshCredential: async () => null,
+    });
+
+    assert.equal(result.refreshCredentialsMissing, 1);
+    assert.equal(result.localDuplicates.length, 1);
+    assert.equal(result.localDuplicates[0].id, "old");
+    assert.equal(result.localDuplicates[0].keeperId, "new");
+    assert.equal(result.localDuplicates[0].keeperServerId, "server-a");
+    assert.equal(result.localDuplicates[0].keeperCredentialReady, true);
+    assert.equal(result.localDuplicates[0].removable, true);
+  } finally {
+    globalThis.localStorage = previousStorage;
+  }
+});
+
 test("sync notice treats local BIN absence as informational when the server is configured", () => {
   const notice = buildTokenSyncNotice({
     created: 0,

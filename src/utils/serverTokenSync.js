@@ -155,6 +155,9 @@ async function readNasRefreshCredentialSummary(request, serverTokens) {
         0,
         (statusTokens.length || serverTokens.length) - configured,
       ),
+      configuredIds: statusTokens
+        .filter((token) => token?.refresh_credential_configured)
+        .map((token) => String(token.token_id ?? token.id ?? "")),
       error: null,
     };
   } catch (error) {
@@ -162,6 +165,7 @@ async function readNasRefreshCredentialSummary(request, serverTokens) {
       total: serverTokens.length,
       configured: null,
       missing: null,
+      configuredIds: [],
       error: error instanceof Error ? error.message : String(error),
     };
   }
@@ -182,7 +186,7 @@ export function buildTokenSyncNotice(result = {}) {
   const nasMissing = result.refreshCredentialsMissingNas;
   const nasTotal = result.refreshCredentialsTotalNas;
   const nasStatusError = result.refreshCredentialsStatusError;
-  const summary = `账号同步完成：新增 ${created}，更新 ${updated}，忽略重复 ${duplicates}`;
+  const summary = `账号同步完成：新增 ${created}，更新 ${updated}，发现本地重复 ${duplicates}`;
   const localDetails = [];
   if (localMissing > 0) {
     localDetails.push(`本机缺少 ${localMissing} 个 BIN，已跳过上传`);
@@ -256,6 +260,8 @@ export async function syncLocalTokensToServer({
   let refreshCredentialsConfigured = 0;
   let refreshCredentialsMissing = 0;
   let refreshCredentialsFailed = 0;
+  const syncedLocalIds = new Set();
+  const credentialReadyLocalIds = new Set();
   const tokenIdMap = {};
 
   for (const token of tokens) {
@@ -297,6 +303,7 @@ export async function syncLocalTokensToServer({
         if (index >= 0 && updatedToken) serverTokens[index] = updatedToken;
         tokenIdMap[token.id] = existing.id;
         serverTokenId = existing.id;
+        syncedLocalIds.add(token.id);
         updated += 1;
       } else {
         const [createdToken] = await request("/api/tokens", {
@@ -306,6 +313,7 @@ export async function syncLocalTokensToServer({
         serverTokens.push(createdToken);
         tokenIdMap[token.id] = createdToken.id;
         serverTokenId = createdToken.id;
+        syncedLocalIds.add(token.id);
         if (expectedRoleId) {
           byRoleId.set(expectedRoleId, createdToken);
         }
@@ -326,6 +334,7 @@ export async function syncLocalTokensToServer({
               },
             );
             refreshCredentialsConfigured += 1;
+            credentialReadyLocalIds.add(token.id);
           }
         } catch {
           refreshCredentialsFailed += 1;
@@ -340,6 +349,21 @@ export async function syncLocalTokensToServer({
     request,
     serverTokens,
   );
+  const nasCredentialIds = new Set(nasCredentials.configuredIds || []);
+  const localDuplicates = localDedupe.duplicates.map((duplicate) => {
+    const keeperServerId = tokenIdMap[duplicate.keeperId] || null;
+    const keeperCredentialReady =
+      credentialReadyLocalIds.has(duplicate.keeperId) ||
+      (keeperServerId != null &&
+        nasCredentialIds.has(String(keeperServerId)));
+    return {
+      ...duplicate,
+      keeperServerId,
+      keeperCredentialReady,
+      removable:
+        syncedLocalIds.has(duplicate.keeperId) && keeperCredentialReady,
+    };
+  });
   return {
     created,
     updated,
@@ -351,8 +375,8 @@ export async function syncLocalTokensToServer({
     refreshCredentialsMissingNas: nasCredentials.missing,
     refreshCredentialsTotalNas: nasCredentials.total,
     refreshCredentialsStatusError: nasCredentials.error,
-    localDuplicates: localDedupe.duplicates,
-    localDuplicatesIgnored: localDedupe.duplicates.length,
+    localDuplicates,
+    localDuplicatesIgnored: localDuplicates.length,
     tokenIdMap,
     accounts: serverTokens,
   };

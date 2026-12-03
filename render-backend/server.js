@@ -375,6 +375,24 @@ function isNightmareCleanupUncertain(error) {
   );
 }
 
+async function connectTokenClientWithBinRepair(
+  token,
+  { onRepair = null } = {},
+) {
+  let client = gameClientForToken(token);
+  try {
+    await client.connect(15_000);
+    return { token, client, repaired: false };
+  } catch (initialError) {
+    client.disconnect();
+    const repairedToken = await repairTokenIdentityFromCredential(token);
+    client = gameClientForToken(repairedToken);
+    await client.connect(15_000);
+    await onRepair?.(repairedToken, initialError);
+    return { token: repairedToken, client, repaired: true };
+  }
+}
+
 async function connectNightmareClients(
   tokens,
   { addTaskRunLog, runId, source },
@@ -383,9 +401,21 @@ async function connectNightmareClients(
   const tokensById = new Map(tokens.map((token) => [String(token.id), token]));
   const connectionResults = await Promise.allSettled(
     tokens.map(async (token) => {
-      const client = gameClientForToken(token);
-      await client.connect(15_000);
-      return { token, client };
+      const connected = await connectTokenClientWithBinRepair(token, {
+        onRepair: async (repairedToken, initialError) => {
+          await addTaskRunLog?.(
+            `${token.name}: 首次连接失败，已使用服务器 BIN 重新登录并重连（${initialError.message}）`,
+            {
+              type: "warning",
+              taskType: "tokenRefresh",
+              token: repairedToken,
+              runId,
+              source,
+            },
+          );
+        },
+      });
+      return connected;
     }),
   );
   for (const result of connectionResults) {
@@ -1428,8 +1458,70 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
       source,
     });
 
+    const repairAndRetry = async (reason) => {
+      if (!allowAutomaticRepair) return null;
+      await addTaskRunLog(
+        `${token.name}: ${reason}，正在使用服务器 BIN 重新登录并重连`,
+        {
+          type: "warning",
+          taskType: "tokenRefresh",
+          token,
+          runId,
+          source,
+        },
+      );
+      client.disconnect();
+      try {
+        const repairedToken = await repairTokenIdentityFromCredential(token);
+        await addTaskRunLog(
+          `${token.name}: 服务器 BIN 重新登录成功，已原地更新 Token 并重试任务`,
+          {
+            type: "success",
+            taskType: "tokenRefresh",
+            token: repairedToken,
+            runId,
+            source,
+          },
+        );
+        return await runTokenAttempt(repairedToken, {
+          allowAutomaticRepair: false,
+        });
+      } catch (repairError) {
+        await addTaskRunLog(
+          `${token.name}: 服务器 BIN 自动恢复失败：${repairError.message}`,
+          {
+            type: "error",
+            taskType: "tokenRefresh",
+            token,
+            runId,
+            source,
+          },
+        );
+        return { hadErrors: true, deferred: false };
+      }
+    };
+
     try {
-      await client.connect(15000);
+      try {
+        await client.connect(15000);
+      } catch (connectError) {
+        const repaired = await repairAndRetry(
+          `首次连接失败：${connectError.message}`,
+        );
+        if (repaired) return repaired;
+        hadErrors = true;
+        await addTaskRunLog(
+          `${token.name}: 连接失败且无法使用服务器 BIN 自动恢复 (${connectError.message})`,
+          {
+            type: "error",
+            taskType: taskKeys.join(","),
+            token,
+            runId,
+            source,
+          },
+        );
+        return { hadErrors: true, deferred: false };
+      }
       const expectedRoleId = expectedRoleIdFromToken(token);
       let roleResponse = null;
       try {
@@ -1439,6 +1531,10 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           8000,
         );
       } catch (e) {
+        const repaired = await repairAndRetry(
+          `获取角色信息失败：${e.message}`,
+        );
+        if (repaired) return repaired;
         if (expectedRoleId) {
           hadErrors = true;
           await addTaskRunLog(

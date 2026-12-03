@@ -1,7 +1,10 @@
 import { loadServerConnection, serverRequest } from "@/api/serverTasks";
 import { expectedRoleIdFromToken } from "./roleIdentity.js";
 import { createBrowserTokenValue } from "./serverTaskToken.js";
-import { decodeLocalTokenPayload } from "./serverTokenSync.js";
+import {
+  decodeLocalTokenPayload,
+  dedupeLocalTokenRecords,
+} from "./serverTokenSync.js";
 
 const TOKEN_MAP_KEY = "xyzw_nas_token_id_map";
 let hydrationPromise = null;
@@ -41,10 +44,12 @@ export async function reconcileNasTokens({
 }) {
   const accounts = await request("/api/tokens");
   if (!Array.isArray(accounts)) throw new Error("服务器账号响应格式错误");
+  const localDedupe = dedupeLocalTokenRecords(tokenStore.gameTokens);
   const tokenIdMap = {};
   let created = 0;
   let updated = 0;
   let failed = 0;
+  let duplicatesRemoved = 0;
 
   for (const account of accounts) {
     try {
@@ -54,7 +59,7 @@ export async function reconcileNasTokens({
         expectedRoleIdFromToken(account) ||
         (roleId != null ? String(roleId) : null);
       const existing = findLocalToken(
-        tokenStore.gameTokens,
+        localDedupe.tokens,
         account,
         expectedRoleId,
       );
@@ -109,8 +114,22 @@ export async function reconcileNasTokens({
     }
   }
 
+  if (typeof tokenStore.removeToken === "function") {
+    for (const duplicate of localDedupe.duplicates) {
+      await tokenStore.removeToken(duplicate.id);
+      duplicatesRemoved += 1;
+    }
+  }
+
   localStorage.setItem(TOKEN_MAP_KEY, JSON.stringify(tokenIdMap));
-  return { accounts, tokenIdMap, created, updated, failed };
+  return {
+    accounts,
+    tokenIdMap,
+    created,
+    updated,
+    failed,
+    duplicatesRemoved,
+  };
 }
 
 export function readNasTokenIdMap() {
