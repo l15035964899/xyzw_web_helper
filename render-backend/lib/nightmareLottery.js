@@ -15,6 +15,12 @@ function numberValue(value, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function optionalNumber(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function currentWeekAward(response) {
   return response?.weekAward || response?.weekInfo || null;
 }
@@ -25,31 +31,46 @@ export function extractNightmareLotteryState(response = {}) {
   const week = currentWeekAward(response) || {};
   const levelReward = week?.levelReward;
   const claimedLevels =
-    levelReward instanceof Map
-      ? [...levelReward.keys()].map(Number)
-      : Object.keys(levelReward || {}).map(Number);
-  const bookScore = numberValue(info?.bookScore);
-  const turnRewardTime = numberValue(info?.turnRewardTime);
+    levelReward == null
+      ? null
+      : levelReward instanceof Map
+        ? [...levelReward.keys()].map(Number)
+        : Object.keys(levelReward).map(Number);
+  const bookScore = optionalNumber(info?.bookScore);
+  const turnRewardTime = optionalNumber(info?.turnRewardTime);
   return {
     roleId: info?.roleId ?? null,
     bookScore,
     turnRewardTime,
-    fiveDrawProgress: Math.max(0, bookScore - turnRewardTime),
-    maxLevel: numberValue(week?.maxLevel),
+    fiveDrawProgress:
+      bookScore == null || turnRewardTime == null
+        ? null
+        : Math.max(0, bookScore - turnRewardTime),
+    maxLevel: optionalNumber(week?.maxLevel),
     claimedLevels,
-    claimedLevelCount: claimedLevels.filter((level) => level > 0).length,
-    drawCount: numberValue(week?.turntableCnt),
-    drawsLeft: numberValue(week?.turntableLeftCnt),
+    claimedLevelCount:
+      claimedLevels == null
+        ? null
+        : claimedLevels.filter((level) => level > 0).length,
+    drawCount: optionalNumber(week?.turntableCnt),
+    drawsLeft: optionalNumber(week?.turntableLeftCnt),
   };
 }
 
 export function mergeNightmareLotteryState(current, response) {
   const next = extractNightmareLotteryState(response);
-  return {
+  const merged = {
     ...current,
     ...Object.fromEntries(
       Object.entries(next).filter(([, value]) => value !== null),
     ),
+  };
+  return {
+    ...merged,
+    fiveDrawProgress:
+      merged.bookScore == null || merged.turnRewardTime == null
+        ? null
+        : Math.max(0, merged.bookScore - merged.turnRewardTime),
   };
 }
 

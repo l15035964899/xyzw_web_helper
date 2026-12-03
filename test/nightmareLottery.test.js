@@ -54,10 +54,12 @@ function createLotteryServer({
     if (cmd === "nightmare_clickturntable") {
       chanceCount -= 1;
       score += 1;
-      return response({
+      const payload = response({
         reward: [{ type: 3, itemId: 1023, value: 5 }],
         confIdList: [1],
       });
+      delete payload.nightMareData.turnRewardTime;
+      return payload;
     }
     if (cmd === "nightmare_claimturnrewardtimes") {
       chanceCount += 1;
