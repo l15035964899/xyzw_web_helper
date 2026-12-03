@@ -2154,19 +2154,6 @@
             <n-space vertical :size="12">
               <n-space align="center" justify="space-between" wrap>
                 <n-space align="center">
-                  <n-switch
-                    :value="
-                      getClubStoreConfigProfile(account.id, false)?.enabled !==
-                      false
-                    "
-                    @update:value="
-                      (enabled) =>
-                        setClubStoreAccountEnabled(account.id, enabled)
-                    "
-                  >
-                    <template #checked>启用该账号</template>
-                    <template #unchecked>停用该账号</template>
-                  </n-switch>
                   <n-tag size="small" type="info">
                     已选
                     {{
@@ -4520,7 +4507,6 @@ function cloneClubStoreProfiles(value) {
 
 function createLegacyClubStoreProfile() {
   return normalizeClubStoreProfile({
-    enabled: true,
     items: [8, 9, 205].map((goodsId) => ({
       goodsId,
       targetQuantity: getClubStoreItem(goodsId)?.limit || 1,
@@ -4533,7 +4519,6 @@ function getClubStoreConfigProfile(accountId, create = true) {
   if (!id) return null;
   if (!clubStoreProfileDraft.value[id] && create) {
     clubStoreProfileDraft.value[id] = normalizeClubStoreProfile({
-      enabled: true,
       items: [],
     });
   }
@@ -4618,14 +4603,8 @@ function toggleClubStoreGroup(accountId, storeId, checked) {
 
 function clearClubStoreAccount(accountId) {
   clubStoreProfileDraft.value[String(accountId)] = normalizeClubStoreProfile({
-    enabled: true,
     items: [],
   });
-}
-
-function setClubStoreAccountEnabled(accountId, enabled) {
-  const profile = getClubStoreConfigProfile(accountId);
-  if (profile) profile.enabled = Boolean(enabled);
 }
 
 function copyClubStoreProfileToAllAccounts() {
@@ -4678,7 +4657,7 @@ async function openClubStoreConfigModal() {
     if (Object.hasOwn(clubStoreProfileDraft.value, accountId)) continue;
     clubStoreProfileDraft.value[accountId] = legacyAccountIds.has(accountId)
       ? createLegacyClubStoreProfile()
-      : normalizeClubStoreProfile({ enabled: true, items: [] });
+      : normalizeClubStoreProfile({ items: [] });
   }
   showClubStoreConfigModal.value = true;
 }

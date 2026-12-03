@@ -124,7 +124,6 @@ test("club monthly store task uses each account's explicit profile", async () =>
         clubStoreProfilesRequired: true,
         clubStoreProfiles: {
           "account-a": {
-            enabled: true,
             items: [{ goodsId: 8, targetQuantity: 1 }],
           },
         },
@@ -187,7 +186,6 @@ test("club weekly store task only purchases first-store items", async () => {
         clubStoreProfilesRequired: true,
         clubStoreProfiles: {
           "account-a": {
-            enabled: true,
             items: [
               { goodsId: 2, targetQuantity: 1 },
               { goodsId: 8, targetQuantity: 1 },
@@ -223,7 +221,6 @@ test("club monthly store task ignores first-store-only profiles", async () => {
         clubStoreProfilesRequired: true,
         clubStoreProfiles: {
           "account-a": {
-            enabled: true,
             items: [{ goodsId: 2, targetQuantity: 1 }],
           },
         },

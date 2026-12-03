@@ -3,7 +3,7 @@ import {
   getClubStoreItem,
 } from "./clubStoreCatalog.js";
 
-export const CLUB_STORE_PROFILE_VERSION = 1;
+export const CLUB_STORE_PROFILE_VERSION = 2;
 
 function normalizeCurrencyBudgets(value) {
   const source = value && typeof value === "object" ? value : {};
@@ -54,7 +54,6 @@ export function normalizeClubStoreProfile(input = {}) {
   }
   return {
     version: CLUB_STORE_PROFILE_VERSION,
-    enabled: source.enabled !== false,
     items: [...items.values()],
     currencyBudgets: normalizeCurrencyBudgets(source.currencyBudgets),
   };
@@ -85,9 +84,6 @@ export function resolveClubStoreProfile(
   const allowedStoreIds = Array.isArray(storeIds)
     ? new Set(storeIds.map(Number))
     : null;
-  if (!profile.enabled) {
-    return { accountId: id, hasProfile, profile, targets: [] };
-  }
 
   const targets = [];
   for (const configured of profile.items) {

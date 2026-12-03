@@ -8,6 +8,7 @@ import {
 
 test("club store profiles keep only valid catalog goods and unique ids", () => {
   const profile = normalizeClubStoreProfile({
+    enabled: false,
     items: [
       { goodsId: 8, targetQuantity: 9, maxUnitPrice: 20 },
       { goodsId: 205, targetQuantity: 2 },
@@ -20,6 +21,8 @@ test("club store profiles keep only valid catalog goods and unique ids", () => {
     },
   });
 
+  assert.equal(profile.version, 2);
+  assert.equal(Object.hasOwn(profile, "enabled"), false);
   assert.deepEqual(profile.items, [
     { goodsId: 8, targetQuantity: 1, maxUnitPrice: 20 },
     { goodsId: 205, targetQuantity: 2, maxUnitPrice: null },
@@ -61,10 +64,13 @@ test("per-account profiles resolve independent purchase targets", () => {
       { goodsId: 10, targetQuantity: 3, purchaseRemainingAtOnce: false },
     ],
   );
-  assert.equal(
-    resolveClubStoreProfile(profiles, "account-c").targets.length,
-    0,
+  assert.deepEqual(
+    resolveClubStoreProfile(profiles, "account-c").targets.map(
+      ({ goodsId }) => goodsId,
+    ),
+    [9],
   );
+  assert.equal(Object.hasOwn(profiles["account-c"], "enabled"), false);
   assert.equal(
     resolveClubStoreProfile(profiles, "missing-account").targets.length,
     0,

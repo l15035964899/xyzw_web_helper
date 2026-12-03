@@ -43,6 +43,8 @@ test("batch daily exposes separate club monthly and weekly store purchases", () 
   );
   assert.match(batchDaily, /CLUB_MONTHLY_STORE_SCHEDULE/);
   assert.match(batchDaily, /CLUB_WEEKLY_STORE_SCHEDULE/);
+  assert.doesNotMatch(batchDaily, /启用该账号/);
+  assert.doesNotMatch(batchDaily, /setClubStoreAccountEnabled/);
   assert.match(batchDaily, /俱乐部商店配置/);
   assert.match(batchDaily, /@click="openClubStoreConfigModal"/);
   assert.doesNotMatch(batchDaily, /openClubStoreConfigModal\('manual'\)/);
