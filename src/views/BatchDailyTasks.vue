@@ -696,7 +696,7 @@
                 </n-button>
               </n-space>
             </n-tab-pane>
-            <n-tab-pane name="monthly" tab="月度">
+            <n-tab-pane name="monthly" tab="周期">
               <n-space>
                 <n-button
                   size="small"
@@ -721,7 +721,14 @@
                   @click="clubMonthlyStorePurchase"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  俱乐部月度商店购买
+                  购买俱乐部月度商品
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="clubWeeklyStorePurchase"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  购买俱乐部周商品
                 </n-button>
                 <n-button
                   size="small"
@@ -2343,7 +2350,10 @@
             <label class="setting-label">运行类型</label>
             <n-radio-group
               v-model:value="taskForm.runType"
-              :disabled="taskForm.selectedTasks.includes('nightmareChallenge')"
+              :disabled="
+                taskForm.selectedTasks.includes('nightmareChallenge') ||
+                isClubStoreScheduledTask
+              "
               @update:value="resetRunType"
             >
               <n-radio value="daily">每天固定时间</n-radio>
@@ -2359,7 +2369,10 @@
             <n-input
               v-model:value="taskForm.cronExpression"
               placeholder="请输入Cron表达式"
-              :readonly="taskForm.selectedTasks.includes('nightmareChallenge')"
+              :readonly="
+                taskForm.selectedTasks.includes('nightmareChallenge') ||
+                isClubStoreScheduledTask
+              "
               @input="parseCronExpression"
             />
 
@@ -2483,7 +2496,10 @@
               </n-space>
             </div>
 
-            <n-checkbox-group v-model:value="taskForm.selectedTasks">
+            <n-checkbox-group
+              :value="taskForm.selectedTasks"
+              @update:value="updateTaskSelection"
+            >
               <n-tabs
                 type="line"
                 animated
@@ -2593,12 +2609,28 @@
             v-if="taskForm.selectedTasks.includes('clubMonthlyStorePurchase')"
             class="setting-item"
           >
-            <label class="setting-label">俱乐部月度商店购买</label>
+            <label class="setting-label">购买俱乐部月度商品</label>
             <n-alert type="info" :bordered="false">
-              每个账号只购买自己的显式配置；未配置或已停用的账号会跳过。每件商品仍以服务器当前周期已购数量为准补差，结果未知时只复查、不重复扣款。
+              只读取助威商店、金盐宝商店和盐晶商店的账号配置。固定每月 1 日
+              00:00 执行，已满限购的商品会跳过。
             </n-alert>
+          </div>
+          <div
+            v-if="taskForm.selectedTasks.includes('clubWeeklyStorePurchase')"
+            class="setting-item"
+          >
+            <label class="setting-label">购买俱乐部周商品</label>
+            <n-alert type="info" :bordered="false">
+              只读取盐锭商店的账号配置。固定每周一 00:00
+              执行，按服务器当前周已购数量补差。
+            </n-alert>
+          </div>
+          <div
+            v-if="isClubStoreScheduledTask"
+            class="setting-item"
+          >
             <div style="font-size: 12px; color: #86909c">
-              请通过页面顶部“俱乐部商店配置”统一配置全部服务器账号。
+              月度商品和周商品必须分别创建定时任务，请通过页面顶部“俱乐部商店配置”统一配置全部服务器账号。
             </div>
           </div>
           <div
@@ -3592,6 +3624,8 @@ import {
   watch,
 } from "vue";
 import {
+  CLUB_MONTHLY_STORE_SCHEDULE,
+  CLUB_WEEKLY_STORE_SCHEDULE,
   deleteServerSchedule,
   loadServerBatchSettings,
   loadServerSchedules,
@@ -3679,8 +3713,10 @@ import { sortScheduledTasks } from "@/utils/sortScheduledTasks";
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
 import { getWarGuessActivityState } from "@/utils/warGuessSchedule";
 import {
+  CLUB_MONTHLY_STORE_IDS,
   CLUB_STORE_DEFINITIONS,
   CLUB_STORE_ITEMS,
+  CLUB_WEEKLY_STORE_IDS,
   getClubStoreItem,
 } from "../../render-backend/lib/clubStoreCatalog.js";
 import {
@@ -4664,7 +4700,7 @@ async function saveClubStoreProfiles() {
   }
 }
 
-function taskHasConfiguredClubStoreItems() {
+function taskHasConfiguredClubStoreItems(storeIds) {
   return scheduleTokens.value.some((token) => {
     const selected = taskForm.selectedTokens
       .map(String)
@@ -4676,6 +4712,7 @@ function taskHasConfiguredClubStoreItems() {
     const resolved = resolveClubStoreProfile(
       batchSettings.clubStoreProfiles,
       scheduleTokenValue(token),
+      { storeIds },
     );
     return resolved.targets.length > 0;
   });
@@ -4805,7 +4842,12 @@ const taskGroupDefinitions = [
   {
     name: "monthly",
     label: "月度",
-    tasks: ["batchTopUpFish", "batchTopUpArena", "clubMonthlyStorePurchase"],
+    tasks: ["batchTopUpFish", "batchTopUpArena"],
+  },
+  {
+    name: "clubStore",
+    label: "俱乐部商店",
+    tasks: ["clubMonthlyStorePurchase", "clubWeeklyStorePurchase"],
   },
   {
     name: "nightmare",
@@ -4844,6 +4886,43 @@ const enabledNightmareTeamNames = computed(() =>
     .filter(Boolean)
     .join(" → "),
 );
+
+const isClubStoreScheduledTask = computed(() =>
+  taskForm.selectedTasks.some((taskKey) =>
+    ["clubMonthlyStorePurchase", "clubWeeklyStorePurchase"].includes(taskKey),
+  ),
+);
+
+function applyClubStoreSchedulePreset(taskKey) {
+  taskForm.runType = "cron";
+  taskForm.cronExpression =
+    taskKey === "clubMonthlyStorePurchase"
+      ? CLUB_MONTHLY_STORE_SCHEDULE
+      : CLUB_WEEKLY_STORE_SCHEDULE;
+  parseCronExpression(taskForm.cronExpression);
+}
+
+function updateTaskSelection(values) {
+  const previous = new Set(taskForm.selectedTasks);
+  const selected = [...new Set((values || []).map(String))];
+  taskForm.selectedTasks = selected;
+  if (!showTaskModal.value) return;
+
+  const addedClubStoreTasks = selected.filter(
+    (taskKey) =>
+      !previous.has(taskKey) &&
+      ["clubMonthlyStorePurchase", "clubWeeklyStorePurchase"].includes(taskKey),
+  );
+  if (addedClubStoreTasks.length === 0) return;
+
+  const hasMonthly = selected.includes("clubMonthlyStorePurchase");
+  const hasWeekly = selected.includes("clubWeeklyStorePurchase");
+  if (hasMonthly && hasWeekly) {
+    message.warning("俱乐部月度和周商品必须分别创建定时任务");
+    return;
+  }
+  applyClubStoreSchedulePreset(addedClubStoreTasks[0]);
+}
 
 watch(
   () => taskForm.selectedTasks.includes("nightmareChallenge"),
@@ -5157,6 +5236,17 @@ const saveTask = async () => {
     taskForm.cronExpression = "50 23 * * 0";
   }
 
+  const clubStoreTaskKeys = taskForm.selectedTasks.filter((taskKey) =>
+    ["clubMonthlyStorePurchase", "clubWeeklyStorePurchase"].includes(taskKey),
+  );
+  if (clubStoreTaskKeys.length > 1) {
+    message.warning("俱乐部月度和周商品必须分别创建定时任务");
+    return;
+  }
+  if (clubStoreTaskKeys.length === 1) {
+    applyClubStoreSchedulePreset(clubStoreTaskKeys[0]);
+  }
+
   if (taskForm.runType === "daily" && !taskForm.runTime) {
     message.warning("请选择运行时间");
     return;
@@ -5218,9 +5308,18 @@ const saveTask = async () => {
 
   if (
     taskForm.selectedTasks.includes("clubMonthlyStorePurchase") &&
-    !taskHasConfiguredClubStoreItems()
+    !taskHasConfiguredClubStoreItems(CLUB_MONTHLY_STORE_IDS)
   ) {
-    message.warning("请至少为一个已选账号配置俱乐部商店商品");
+    message.warning("请至少为一个已选账号配置俱乐部月度商品");
+    openClubStoreConfigModal();
+    return;
+  }
+
+  if (
+    taskForm.selectedTasks.includes("clubWeeklyStorePurchase") &&
+    !taskHasConfiguredClubStoreItems(CLUB_WEEKLY_STORE_IDS)
+  ) {
+    message.warning("请至少为一个已选账号配置盐锭商店商品");
     openClubStoreConfigModal();
     return;
   }
@@ -7345,6 +7444,7 @@ const {
   legion_storebuygoods,
   legionStoreBuySkinCoins,
   clubMonthlyStorePurchase,
+  clubWeeklyStorePurchase,
   store_syncpurchaseconfig,
   store_purchase,
   collection_claimfreereward,

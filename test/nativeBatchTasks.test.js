@@ -166,6 +166,76 @@ test("explicit-profile club task skips accounts without a profile", async () => 
   assert.match(results[0].message, /尚未配置/);
 });
 
+test("club weekly store task only purchases first-store items", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "legion_storegoodslist") {
+        return { buyGoods: { 2: 0, 8: 0 } };
+      }
+      if (cmd === "legion_storebuygoods") {
+        return { buyGoods: { 2: 1, 8: 0 } };
+      }
+      return {};
+    },
+  };
+  const results = await runNativeBatchTask("clubWeeklyStorePurchase", client, {
+    token: token(),
+    task: {
+      options: {
+        clubStoreProfilesRequired: true,
+        clubStoreProfiles: {
+          "account-a": {
+            enabled: true,
+            items: [
+              { goodsId: 2, targetQuantity: 1 },
+              { goodsId: 8, targetQuantity: 1 },
+            ],
+          },
+        },
+      },
+    },
+  });
+
+  assert.deepEqual(
+    calls
+      .filter(({ cmd }) => cmd === "legion_storebuygoods")
+      .map(({ params }) => params),
+    [{ id: 2, num: 0 }],
+  );
+  assert.equal(results.length, 1);
+  assert.equal(results[0].cmd, "clubWeeklyStorePurchase");
+});
+
+test("club monthly store task ignores first-store-only profiles", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      return {};
+    },
+  };
+  const results = await runNativeBatchTask("clubMonthlyStorePurchase", client, {
+    token: token(),
+    task: {
+      options: {
+        clubStoreProfilesRequired: true,
+        clubStoreProfiles: {
+          "account-a": {
+            enabled: true,
+            items: [{ goodsId: 2, targetQuantity: 1 }],
+          },
+        },
+      },
+    },
+  });
+
+  assert.deepEqual(calls, []);
+  assert.equal(results[0].success, true);
+  assert.match(results[0].message, /未配置俱乐部月度商品/);
+});
+
 test("weird tower aggregate skips accounts whose module is closed", async () => {
   const calls = [];
   const client = {

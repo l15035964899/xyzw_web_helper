@@ -1,5 +1,8 @@
 import { loadServerConnection, serverRequest } from "@/api/serverTasks";
 
+export const CLUB_MONTHLY_STORE_SCHEDULE = "0 0 1 * *";
+export const CLUB_WEEKLY_STORE_SCHEDULE = "0 0 * * 1";
+
 export function requestBatchServer(path, options = {}) {
   return serverRequest(path, {
     ...loadServerConnection(),
@@ -106,12 +109,24 @@ export function serverTaskToUi(task = {}) {
 export function uiTaskToServer(task, { existingOptions = {} } = {}) {
   const isNightmareSequence =
     task.selectedTasks?.includes("nightmareChallenge");
-  const runType = isNightmareSequence ? "cron" : task.runType;
+  const isMonthlyClubStore =
+    task.selectedTasks?.includes("clubMonthlyStorePurchase");
+  const isWeeklyClubStore =
+    task.selectedTasks?.includes("clubWeeklyStorePurchase");
+  const clubStoreSchedule =
+    isMonthlyClubStore === isWeeklyClubStore
+      ? null
+      : isMonthlyClubStore
+        ? CLUB_MONTHLY_STORE_SCHEDULE
+        : CLUB_WEEKLY_STORE_SCHEDULE;
+  const isFixedSchedule = isNightmareSequence || Boolean(clubStoreSchedule);
+  const runType = isFixedSchedule ? "cron" : task.runType;
   const cronExpression = isNightmareSequence
     ? "50 23 * * 0"
-    : task.runType === "daily"
-      ? dailyTimeToCron(task.runTime)
-      : String(task.cronExpression || "").trim();
+    : clubStoreSchedule ||
+      (task.runType === "daily"
+        ? dailyTimeToCron(task.runTime)
+        : String(task.cronExpression || "").trim());
   const options = {
     ...existingOptions,
   };
@@ -154,7 +169,7 @@ export function uiTaskToServer(task, { existingOptions = {} } = {}) {
   } else {
     delete options.arenaTicketCount;
   }
-  if (task.selectedTasks?.includes("clubMonthlyStorePurchase")) {
+  if (isMonthlyClubStore || isWeeklyClubStore) {
     options.clubStoreProfilesRequired = true;
   } else {
     delete options.clubStoreProfilesRequired;

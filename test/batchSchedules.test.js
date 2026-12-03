@@ -111,5 +111,24 @@ test("club monthly task requires explicit per-account profiles", () => {
     enabled: true,
   });
 
+  assert.equal(body.schedule_type, "cron");
+  assert.equal(body.cron_expr, "0 0 1 * *");
+  assert.equal(body.run_time, null);
+  assert.equal(body.options.clubStoreProfilesRequired, true);
+});
+
+test("club weekly task is fixed to Monday midnight", () => {
+  const body = module.uiTaskToServer({
+    name: "俱乐部周商品",
+    runType: "daily",
+    runTime: "08:00",
+    selectedTasks: ["clubWeeklyStorePurchase"],
+    selectedTokens: ["account-a"],
+    enabled: true,
+  });
+
+  assert.equal(body.schedule_type, "cron");
+  assert.equal(body.cron_expr, "0 0 * * 1");
+  assert.equal(body.run_time, null);
   assert.equal(body.options.clubStoreProfilesRequired, true);
 });

@@ -87,3 +87,28 @@ test("club store profiles remove goods whose catalogue price exceeds the limit",
     [9],
   );
 });
+
+test("club store task scopes keep weekly and monthly targets independent", () => {
+  const profiles = normalizeClubStoreProfiles({
+    "account-a": {
+      items: [
+        { goodsId: 1 },
+        { goodsId: 8 },
+        { goodsId: 205 },
+      ],
+    },
+  });
+
+  assert.deepEqual(
+    resolveClubStoreProfile(profiles, "account-a", {
+      storeIds: [1],
+    }).targets.map(({ goodsId }) => goodsId),
+    [1],
+  );
+  assert.deepEqual(
+    resolveClubStoreProfile(profiles, "account-a", {
+      storeIds: [2, 3, 4],
+    }).targets.map(({ goodsId }) => goodsId),
+    [8, 205],
+  );
+});

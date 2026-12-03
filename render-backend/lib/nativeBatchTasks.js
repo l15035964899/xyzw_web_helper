@@ -5,6 +5,10 @@ import {
   CLUB_MONTHLY_STORE_TARGETS,
   purchaseClubStoreItems,
 } from "./clubMonthlyStore.js";
+import {
+  CLUB_MONTHLY_STORE_IDS,
+  CLUB_WEEKLY_STORE_IDS,
+} from "./clubStoreCatalog.js";
 import { resolveClubStoreProfile } from "./clubStoreProfiles.js";
 import { fillHangUpTime } from "./dailyTaskState.js";
 import {
@@ -1483,32 +1487,38 @@ async function runBuyLegionGoods(client, token, task) {
   };
 }
 
-async function runClubMonthlyStorePurchase(client, token, task) {
+async function runClubStorePurchase(
+  client,
+  token,
+  task,
+  { storeIds, fallbackTargets, resultCmd, title },
+) {
   const { options, send } = createRunner(client, token, task);
   const resolved = resolveClubStoreProfile(
     options.clubStoreProfiles || {},
     token.id,
+    { storeIds },
   );
   const requireExplicitProfile = Boolean(options.clubStoreProfilesRequired);
   const targets =
     !resolved.hasProfile && !requireExplicitProfile
-      ? CLUB_MONTHLY_STORE_TARGETS
+      ? fallbackTargets
       : resolved.targets;
   if (targets.length === 0) {
     return [
       {
-        cmd: "clubMonthlyStorePurchase",
+        cmd: resultCmd,
         success: true,
         status: "info",
         message: resolved.hasProfile
-          ? "该账号未配置俱乐部商店购买商品，已跳过"
-          : "该任务要求账号显式配置商品，当前账号尚未配置，已跳过",
+          ? `该账号未配置${title}，已跳过`
+          : `该任务要求账号显式配置${title}，当前账号尚未配置，已跳过`,
       },
     ];
   }
   const result = await purchaseClubStoreItems(send, {
     targets,
-    resultCmd: "clubMonthlyStorePurchase",
+    resultCmd,
     currencyBudgets: resolved.profile?.currencyBudgets || null,
   });
   return result.results.map(({ success, status, message, cmd }) => ({
@@ -2052,9 +2062,14 @@ export const NATIVE_TASK_CATALOG = {
     group: "monthly",
   },
   clubMonthlyStorePurchase: {
-    name: "俱乐部月度商店购买",
+    name: "购买俱乐部月度商品",
     group: "monthly",
-    description: "补购白玉、军团币和斑点蛋，按服务器实时月度上限执行",
+    description: "只读取助威、金盐宝和盐晶商店配置，按服务器实时月度上限补购",
+  },
+  clubWeeklyStorePurchase: {
+    name: "购买俱乐部周商品",
+    group: "weekly",
+    description: "只读取盐锭商店配置，按服务器实时周限补购",
   },
   batchClaimFreeEnergy: {
     name: "一键领取怪异塔免费道具",
@@ -2240,7 +2255,19 @@ export async function runNativeBatchTask(key, client, context) {
         }),
       ];
     case "clubMonthlyStorePurchase":
-      return runClubMonthlyStorePurchase(client, token, task);
+      return runClubStorePurchase(client, token, task, {
+        storeIds: CLUB_MONTHLY_STORE_IDS,
+        fallbackTargets: CLUB_MONTHLY_STORE_TARGETS,
+        resultCmd: "clubMonthlyStorePurchase",
+        title: "俱乐部月度商品",
+      });
+    case "clubWeeklyStorePurchase":
+      return runClubStorePurchase(client, token, task, {
+        storeIds: CLUB_WEEKLY_STORE_IDS,
+        fallbackTargets: [],
+        resultCmd: "clubWeeklyStorePurchase",
+        title: "俱乐部周商品",
+      });
     case "batchClaimFreeEnergy":
       return [await runFreeEnergy(client, token, task)];
     case "skinChallenge":

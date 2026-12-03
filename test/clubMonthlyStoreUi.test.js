@@ -15,22 +15,34 @@ const gameClient = await readFile(
   "utf8",
 );
 
-test("batch daily exposes club monthly store purchase manually and by schedule", () => {
+test("batch daily exposes separate club monthly and weekly store purchases", () => {
   assert.match(
     batchConstants,
-    /label: "俱乐部月度商店购买", value: "clubMonthlyStorePurchase"/,
+    /label: "购买俱乐部月度商品", value: "clubMonthlyStorePurchase"/,
+  );
+  assert.match(
+    batchConstants,
+    /label: "购买俱乐部周商品", value: "clubWeeklyStorePurchase"/,
   );
   assert.match(batchDaily, /@click="clubMonthlyStorePurchase"/);
+  assert.match(batchDaily, /@click="clubWeeklyStorePurchase"/);
   assert.match(
     batchDaily,
     /taskForm\.selectedTasks\.includes\('clubMonthlyStorePurchase'\)/,
   );
-  assert.match(batchDaily, /每个账号只购买自己的显式配置/);
+  assert.match(
+    batchDaily,
+    /taskForm\.selectedTasks\.includes\('clubWeeklyStorePurchase'\)/,
+  );
+  assert.match(batchDaily, /只读取助威商店、金盐宝商店和盐晶商店/);
+  assert.match(batchDaily, /只读取盐锭商店/);
   assert.match(batchDaily, /页面顶部“俱乐部商店配置”统一配置全部服务器账号/);
   assert.match(
     batchDaily,
-    /name: "monthly",[\s\S]*?tasks: \[[\s\S]*?"clubMonthlyStorePurchase"/,
+    /name: "clubStore",[\s\S]*?"clubMonthlyStorePurchase"[\s\S]*?"clubWeeklyStorePurchase"/,
   );
+  assert.match(batchDaily, /CLUB_MONTHLY_STORE_SCHEDULE/);
+  assert.match(batchDaily, /CLUB_WEEKLY_STORE_SCHEDULE/);
   assert.match(batchDaily, /俱乐部商店配置/);
   assert.match(batchDaily, /@click="openClubStoreConfigModal"/);
   assert.doesNotMatch(batchDaily, /openClubStoreConfigModal\('manual'\)/);

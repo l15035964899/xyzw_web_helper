@@ -9,6 +9,10 @@ import {
   CLUB_MONTHLY_STORE_TARGETS,
   purchaseClubStoreItems,
 } from "../../../render-backend/lib/clubMonthlyStore.js";
+import {
+  CLUB_MONTHLY_STORE_IDS,
+  CLUB_WEEKLY_STORE_IDS,
+} from "../../../render-backend/lib/clubStoreCatalog.js";
 import { resolveClubStoreProfile } from "../../../render-backend/lib/clubStoreProfiles.js";
 import { detectWeeklyStoreState } from "../../../render-backend/lib/weeklyStore.js";
 import {
@@ -770,9 +774,14 @@ export function createTasksStore(deps) {
   };
 
   /**
-   * 按服务器本月已购数量补购俱乐部月度商店商品。
+   * 按服务器当前周期已购数量，补购指定商店范围。
    */
-  const clubMonthlyStorePurchase = async () => {
+  const runClubStorePurchase = async ({
+    storeIds,
+    fallbackTargets,
+    resultCmd,
+    title,
+  }) => {
     if (selectedTokens.value.length === 0) return;
 
     isRunning.value = true;
@@ -792,22 +801,23 @@ export function createTasksStore(deps) {
         const resolved = resolveClubStoreProfile(
           batchSettings.clubStoreProfiles || {},
           accountId,
+          { storeIds },
         );
         const targets = resolved.hasProfile
           ? resolved.targets
-          : CLUB_MONTHLY_STORE_TARGETS;
+          : fallbackTargets;
         if (targets.length === 0) {
           tokenStatus.value[tokenId] = "completed";
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `${token.name}: 未配置俱乐部商店购买商品，已跳过`,
+            message: `${token.name}: 未配置${title}，已跳过`,
             type: "info",
           });
           return;
         }
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `=== 开始补购俱乐部月度商店: ${token.name} ===`,
+          message: `=== 开始补购${title}: ${token.name} ===`,
           type: "info",
         });
         connectionAttempted = true;
@@ -817,7 +827,7 @@ export function createTasksStore(deps) {
             tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout),
           {
             targets,
-            resultCmd: "clubMonthlyStorePurchase",
+            resultCmd,
             currencyBudgets: resolved.profile?.currencyBudgets || null,
             log: (message, type = "info") => {
               addLog({
@@ -831,14 +841,14 @@ export function createTasksStore(deps) {
         tokenStatus.value[tokenId] = result.failed ? "failed" : "completed";
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `${token.name}: 俱乐部月度商店购买结束，本次补购 ${result.purchased} 个，失败 ${result.failed} 项`,
+          message: `${token.name}: ${title}购买结束，本次补购 ${result.purchased} 个，失败 ${result.failed} 项`,
           type: result.failed ? "error" : "success",
         });
       } catch (error) {
         tokenStatus.value[tokenId] = "failed";
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `${token.name}: 俱乐部月度商店购买失败: ${error.message}`,
+          message: `${token.name}: ${title}购买失败: ${error.message}`,
           type: "error",
         });
       } finally {
@@ -860,10 +870,27 @@ export function createTasksStore(deps) {
     shouldStop.value = false;
   };
 
+  const clubMonthlyStorePurchase = () =>
+    runClubStorePurchase({
+      storeIds: CLUB_MONTHLY_STORE_IDS,
+      fallbackTargets: CLUB_MONTHLY_STORE_TARGETS,
+      resultCmd: "clubMonthlyStorePurchase",
+      title: "俱乐部月度商品",
+    });
+
+  const clubWeeklyStorePurchase = () =>
+    runClubStorePurchase({
+      storeIds: CLUB_WEEKLY_STORE_IDS,
+      fallbackTargets: [],
+      resultCmd: "clubWeeklyStorePurchase",
+      title: "俱乐部周商品",
+    });
+
   return {
     legion_storebuygoods,
     legionStoreBuySkinCoins,
     clubMonthlyStorePurchase,
+    clubWeeklyStorePurchase,
     store_purchase,
     store_syncpurchaseconfig,
     collection_claimfreereward,

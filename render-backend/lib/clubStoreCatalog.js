@@ -5,6 +5,9 @@ export const CLUB_STORE_CATALOG_SOURCE = Object.freeze({
   table: "LegionStoreConf",
 });
 
+export const CLUB_WEEKLY_STORE_IDS = Object.freeze([1]);
+export const CLUB_MONTHLY_STORE_IDS = Object.freeze([2, 3, 4]);
+
 export const CLUB_STORE_DEFINITIONS = Object.freeze({
   1: Object.freeze({
     storeId: 1,

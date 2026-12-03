@@ -71,13 +71,20 @@ export function normalizeClubStoreProfiles(input = {}) {
   return profiles;
 }
 
-export function resolveClubStoreProfile(profilesInput = {}, accountId) {
+export function resolveClubStoreProfile(
+  profilesInput = {},
+  accountId,
+  { storeIds = null } = {},
+) {
   const id = String(accountId || "").trim();
   const profiles = normalizeClubStoreProfiles(profilesInput);
   const hasProfile = Boolean(id && Object.hasOwn(profiles, id));
   const profile = hasProfile
     ? profiles[id]
     : normalizeClubStoreProfile({ items: [] });
+  const allowedStoreIds = Array.isArray(storeIds)
+    ? new Set(storeIds.map(Number))
+    : null;
   if (!profile.enabled) {
     return { accountId: id, hasProfile, profile, targets: [] };
   }
@@ -86,6 +93,7 @@ export function resolveClubStoreProfile(profilesInput = {}, accountId) {
   for (const configured of profile.items) {
     const catalogItem = getClubStoreItem(configured.goodsId);
     if (!catalogItem) continue;
+    if (allowedStoreIds && !allowedStoreIds.has(catalogItem.storeId)) continue;
     if (
       configured.maxUnitPrice !== null &&
       catalogItem.unitPrice > configured.maxUnitPrice
