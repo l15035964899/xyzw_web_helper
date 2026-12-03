@@ -3,10 +3,10 @@
 > 更新时间：2026-12-03 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 本次功能提交：`1f6492a`
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:1f6492a-store-config-tabs`
+> 本次功能提交：`99fb1b7`
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:99fb1b7-store-monthly-weekly`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
-> 镜像说明：当前镜像包含俱乐部商店按账号配置、4 个商店小标签页和通用购买执行器；
+> 镜像说明：当前镜像包含俱乐部商店按账号配置、4 个商店小标签页，以及月度/周度双任务；
 > 后续服务器迁移应使用对应提交重新构建不可变镜像。
 
 ## 0. 文档定位
@@ -28,7 +28,7 @@
 | --- | --- |
 | NAS | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:1f6492a-store-config-tabs` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:99fb1b7-store-monthly-weekly` |
 | 存储 | `STORE_MODE=local` |
 | 健康接口 | `status=ok`、`activeCrons=12` |
 | NAS 账号 | 12 个，全部启用 |
@@ -37,7 +37,7 @@
 | 十殿任务 | 没有运行中的队伍 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
 | NAS 推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
-| Web/服务端测试 | 401 项串行测试通过 |
+| Web/服务端测试 | 405 项串行测试通过 |
 | 桌面端测试 | 18 项通过 |
 | 桌面端版本 | `2.1.3` |
 | 服务器迁移 | 可行性评估完成；当前仍运行在 NAS，等待服务器环境确认 |
@@ -89,7 +89,7 @@ origin/main = cf45acf
 | 日常任务可靠性 | [daily-task-reliability.md](requirements/daily-task-reliability.md) | 已实现主要修复 |
 | NAS 原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，协议、进度、结算和自动恢复均已真实验证 |
 | 月末活动补齐 | [monthly-progress-top-up.md](requirements/monthly-progress-top-up.md) | 已实现自适应竞技场补齐和月末执行守卫 |
-| 俱乐部月度商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 已实现全量商品目录、按账号选择、4 商店小标签页和旧任务兼容 |
+| 俱乐部商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 已实现全量商品目录、按账号选择、4 商店小标签页及月度/周度双任务 |
 | 服务器迁移 | [server-deployment.md](requirements/server-deployment.md) | 可行性评估完成，待目标服务器信息 |
 | 服务器界面文案 | [server-branding.md](requirements/server-branding.md) | 已完成用户可见 NAS 文案替换；内部兼容标识保留 |
 | 后续路线 | [future-roadmap.md](requirements/future-roadmap.md) | 只记录尚未完成和待真实验收的事项 |

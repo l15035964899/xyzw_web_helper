@@ -2,7 +2,7 @@
 
 > 状态：已实现并部署；支持无人值守自动恢复，并在同一关连续失败 10 次时停止该账号
 > 最近集成提交：`879203e`
-> 当前镜像：`ghcr.io/l15035964899/xyzw-nas-all:1f6492a-store-config-tabs`
+> 当前镜像：`ghcr.io/l15035964899/xyzw-nas-all:99fb1b7-store-monthly-weekly`
 > 目标：浏览器关闭后，由 NAS 持续自动推主线关卡
 > 相关 PR：https://github.com/w1249178256/xyzw_web_helper/pull/445
 
