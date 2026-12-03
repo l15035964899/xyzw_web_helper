@@ -116,6 +116,7 @@ const TASK_TYPE_LABELS = {
   pushingRelogin: "服务器推图重新登录",
   pushingTorch: "服务器推图火把",
   nightmareCharmPurchase: "抢十殿符咒",
+  nightmareAutoLottery: "十殿领取铃铛并自动寻宝",
   nightmare_getroleinfo: "读取十殿角色状态",
   nightmare_getroominfo: "读取十殿房间状态",
   nightmare_fight: "十殿挑战",

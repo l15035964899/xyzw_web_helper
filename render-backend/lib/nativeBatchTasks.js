@@ -18,8 +18,13 @@ import {
   runResetBottles,
   runXuanwuBlessing,
 } from "./gameTasks.js";
+import {
+  normalizeNightmareLotterySettings,
+  runNightmareLottery,
+} from "./nightmareLottery.js";
 import { runCharmPurchaseForClient } from "./nightmareRunner.js";
 import { normalizeSelectedCharmSettings } from "./nightmareSettings.js";
+import { expectedRoleIdFromToken } from "./roleIdentity.js";
 import { detectWeeklyStoreState } from "./weeklyStore.js";
 
 const FISH_TARGET = 320;
@@ -1529,6 +1534,27 @@ async function runClubStorePurchase(
   }));
 }
 
+async function runNightmareAutoLottery(client, token, task) {
+  const { options, send } = createRunner(client, token, task);
+  const settings = normalizeNightmareLotterySettings(
+    options.nightmare?.lottery,
+  );
+  const expectedRoleId = expectedRoleIdFromToken(token);
+  const result = await runNightmareLottery(send, {
+    roleId: Number(expectedRoleId) || 0,
+    expectedRoleId,
+    maxDraws: settings.maxDraws,
+  });
+  return [
+    {
+      cmd: "nightmareAutoLottery",
+      success: result.success,
+      status: result.status,
+      message: `十殿寻宝完成：领取铃铛 ${result.claimedLevels}，额外机会 ${result.bonusChances}，实际寻宝 ${result.draws}，剩余 ${result.state.drawsLeft}${result.warning ? `；${result.warning}` : ""}`,
+    },
+  ];
+}
+
 function normalizeMarketItems(options) {
   return normalizePurchaseList(
     options.blackMarketPurchaseList,
@@ -2176,6 +2202,11 @@ export const NATIVE_TASK_CATALOG = {
     group: "nightmare",
     description: "按当前定时任务独立选择要抢的层和每层目标数量",
   },
+  nightmareAutoLottery: {
+    name: "十殿领取铃铛并自动寻宝",
+    group: "nightmare",
+    description: "领取本周已通关铃铛，用完免费寻宝次数并领取每 5 次额外机会",
+  },
 };
 
 export async function runNativeBatchTask(key, client, context) {
@@ -2442,6 +2473,8 @@ export async function runNativeBatchTask(key, client, context) {
           waitUntil: task?.options?.charmPurchaseWaitUntil,
         }),
       ];
+    case "nightmareAutoLottery":
+      return runNightmareAutoLottery(client, token, task);
     case "nightmareChallenge":
       throw new Error("自动十殿必须使用跨账号编排器，不能按单账号执行");
     default:

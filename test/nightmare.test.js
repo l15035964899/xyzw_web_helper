@@ -77,6 +77,22 @@ test("nightmare retry configuration can disable retries", () => {
   assert.equal(settings.teams[0].maxAttempts, 1);
 });
 
+test("nightmare lottery settings default on and stay bounded", () => {
+  const defaults = normalizeNightmareSettings({ teams: [team()] });
+  assert.deepEqual(defaults.lottery, {
+    enabled: true,
+    maxDraws: 100,
+  });
+  const configured = normalizeNightmareSettings({
+    teams: [team()],
+    lottery: { enabled: false, maxDraws: 999 },
+  });
+  assert.deepEqual(configured.lottery, {
+    enabled: false,
+    maxDraws: 200,
+  });
+});
+
 test("shared main forces a disabled later team cross-week setting off", () => {
   const settings = normalizeNightmareSettings({
     teams: [

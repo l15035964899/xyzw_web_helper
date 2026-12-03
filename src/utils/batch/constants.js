@@ -78,6 +78,7 @@ export const availableTasks = [
   { label: "一键玄武赐福", value: "batchXuanwuBlessing" },
   { label: "自动十殿", value: "nightmareChallenge" },
   { label: "抢十殿符咒", value: "nightmareCharmPurchase" },
+  { label: "十殿领取铃铛并自动寻宝", value: "nightmareAutoLottery" },
 ];
 
 // 月度任务目标

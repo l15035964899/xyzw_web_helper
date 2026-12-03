@@ -38,6 +38,10 @@ import {
 } from "./lib/monthEndSchedule.js";
 import { createNativeTaskDefinitions } from "./lib/nativeBatchTasks.js";
 import {
+  normalizeNightmareLotterySettings,
+  runNightmareLottery,
+} from "./lib/nightmareLottery.js";
+import {
   getArenaFormationMap,
   NIGHTMARE_PREPARATION_ATTEMPTS,
   NightmareRunner,
@@ -959,6 +963,104 @@ async function runNightmareSequence({
   };
 }
 
+async function runNightmareLotteryAfterChallenge({
+  teams,
+  lotterySettings,
+  addTaskRunLog,
+  runId,
+  source,
+}) {
+  const settings = normalizeNightmareLotterySettings(lotterySettings);
+  if (!settings.enabled) return { skipped: true, hadErrors: false, accounts: [] };
+  const accountIds = [
+    ...new Set(
+      teams.flatMap((team) =>
+        getNightmareTeamAccountIds(team).map(String),
+      ),
+    ),
+  ];
+  if (accountIds.length === 0) return { skipped: true, hadErrors: false, accounts: [] };
+  const accountSet = new Set(accountIds);
+  const tokens = (await dataStore.listTokens()).filter((token) =>
+    accountSet.has(String(token.id)),
+  );
+  await addTaskRunLog(
+    `十殿挑战结束，开始为 ${tokens.length} 个账号领取本周铃铛并自动寻宝`,
+    {
+      type: "info",
+      taskType: "nightmareAutoLottery",
+      runId,
+      source,
+    },
+  );
+  const accounts = [];
+  let hadErrors = false;
+  for (const token of tokens) {
+    let client = null;
+    try {
+      const connected = await connectTokenClientWithBinRepair(token, {
+        onRepair: async (repairedToken, initialError) => {
+          await addTaskRunLog(
+            `${token.name}: 寻宝连接失败，已使用服务器 BIN 重新登录（${initialError.message}）`,
+            {
+              type: "warning",
+              taskType: "nightmareAutoLottery",
+              token: repairedToken,
+              runId,
+              source,
+            },
+          );
+        },
+      });
+      client = connected.client;
+      const expectedRoleId = expectedRoleIdFromToken(connected.token);
+      const result = await runNightmareLottery(
+        (cmd, params, timeout) =>
+          client.sendWithPromise(cmd, params, timeout),
+        {
+          roleId: Number(expectedRoleId || connected.token.roleId) || 0,
+          expectedRoleId,
+          maxDraws: settings.maxDraws,
+          log: (message, type = "info") => {
+            void addTaskRunLog(`${connected.token.name}: ${message}`, {
+              type,
+              taskType: "nightmareAutoLottery",
+              token: connected.token,
+              runId,
+              source,
+            });
+          },
+        },
+      );
+      accounts.push({
+        tokenId: connected.token.id,
+        name: connected.token.name,
+        ...result,
+      });
+      if (!result.success) hadErrors = true;
+    } catch (error) {
+      hadErrors = true;
+      accounts.push({
+        tokenId: token.id,
+        name: token.name,
+        success: false,
+        status: "error",
+        warning: error.message,
+      });
+      await addTaskRunLog(`${token.name}: 十殿自动寻宝失败：${error.message}`, {
+        type: "error",
+        taskType: "nightmareAutoLottery",
+        token,
+        runId,
+        source,
+      });
+    } finally {
+      client?.disconnect();
+    }
+  }
+  return { skipped: false, hadErrors, accounts };
+}
+
 async function verifyRefreshedGameToken(token, refreshed) {
   if (!expectedRoleIdFromToken(token)) {
     return { checked: false, expectedRoleId: null, actualRoleId: null };
@@ -1270,6 +1372,7 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
     nightmareExecution = {
       kind: singleTeam ? "single" : "sequence",
       teams,
+      lottery: settings.lottery,
     };
     tokenIds = [
       ...new Set(
@@ -1778,9 +1881,16 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           runId,
           source,
         });
+        const lottery = await runNightmareLotteryAfterChallenge({
+          teams: nightmareExecution.teams,
+          lotterySettings: nightmareExecution.lottery,
+          addTaskRunLog,
+          runId,
+          source,
+        });
         await dataStore.markTaskRun(task.id);
         return {
-          hadErrors: !result.success,
+          hadErrors: !result.success || lottery.hadErrors,
           failedTokenIds: [],
           deferredTokenIds: [],
         };
@@ -1854,7 +1964,6 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
         updatedAt: new Date().toISOString(),
       };
       await dataStore.saveNightmareRunState?.(completedState);
-      await dataStore.markTaskRun(task.id);
       const nightmareLabel = source === "nas-manual" ? "手动十殿" : "自动十殿";
       await addTaskRunLog(
         result.success
@@ -1867,8 +1976,16 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           source,
         },
       );
+      const lottery = await runNightmareLotteryAfterChallenge({
+        teams: [nightmareTeam],
+        lotterySettings: nightmareExecution.lottery,
+        addTaskRunLog,
+        runId,
+        source,
+      });
+      await dataStore.markTaskRun(task.id);
       return {
-        hadErrors: !result.success,
+        hadErrors: !result.success || lottery.hadErrors,
         failedTokenIds: [],
         deferredTokenIds: [],
       };

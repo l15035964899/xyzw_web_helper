@@ -1,3 +1,5 @@
+import { normalizeNightmareLotterySettings } from "./nightmareLottery.js";
+
 export const NIGHTMARE_LAYERS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
 export const NIGHTMARE_CHARM_LAYERS = Object.freeze([1, 2, 3, 4, 5, 6]);
 export const DEFAULT_CHARM_PRIORITY = Object.freeze([2, 5, 1, 3, 4, 6]);
@@ -254,9 +256,10 @@ export function normalizeNightmareSettings(input = {}) {
     : [];
   const sequence = buildNightmareSequencePlan(teams);
   return {
-    version: 1,
+    version: 2,
     teams: sequence.teams,
     charm: normalizeNightmareCharmSettings(input?.charm),
+    lottery: normalizeNightmareLotterySettings(input?.lottery),
   };
 }
 

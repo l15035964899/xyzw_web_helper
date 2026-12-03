@@ -2,7 +2,7 @@
   <n-modal
     v-model:show="visible"
     preset="card"
-    title="十殿自动挑战配置"
+    title="十殿自动挑战与寻宝配置"
     class="nightmare-modal"
   >
     <n-tabs
@@ -270,6 +270,30 @@
         </n-space>
       </n-tab-pane>
     </n-tabs>
+
+    <n-card size="small" title="十殿寻宝" style="margin-top: 12px">
+      <n-space align="center" wrap>
+        <n-switch v-model:value="draft.lottery.enabled">
+          <template #checked>自动执行</template>
+          <template #unchecked>不自动执行</template>
+        </n-switch>
+        <span>挑战结束后领取本周铃铛并寻宝</span>
+        <span>最多</span>
+        <n-input-number
+          v-model:value="draft.lottery.maxDraws"
+          :min="1"
+          :max="200"
+          :precision="0"
+          style="width: 120px"
+          :disabled="!draft.lottery.enabled"
+        />
+        <span>次</span>
+      </n-space>
+      <n-alert type="info" :bordered="false" style="margin-top: 10px">
+        自动领取本周已通关铃铛，只使用铃铛提供的免费寻宝次数；寻宝次数达到
+        5、10、15……时会自动领取额外机会，不会购买付费次数。
+      </n-alert>
+    </n-card>
 
     <n-space justify="end" style="margin-top: 12px">
       <n-space>

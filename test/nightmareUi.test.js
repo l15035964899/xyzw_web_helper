@@ -85,6 +85,9 @@ test("new team action is an inline plus and stage order tags are numbered", asyn
   assert.match(component, /stage-order-number/);
   assert.match(component, /序列第一支实际队伍，强制跨周/);
   assert.match(component, /与跨周队伍/);
+  assert.match(component, /draft\.lottery\.enabled/);
+  assert.match(component, /draft\.lottery\.maxDraws/);
+  assert.match(component, /不会购买付费次数/);
   assert.doesNotMatch(component, /抢符咒快速测试/);
   assert.doesNotMatch(component, /战斗命令由队长连接发送/);
   assert.doesNotMatch(runner, /战斗命令由队长连接发送/);

@@ -10,6 +10,10 @@ const runner = await readFile(
   new URL("../render-backend/lib/nightmareRunner.js", import.meta.url),
   "utf8",
 );
+const lottery = await readFile(
+  new URL("../render-backend/lib/nightmareLottery.js", import.meta.url),
+  "utf8",
+);
 
 test("nightmare scheduled tasks gate every other cron and retain one catch-up", () => {
   assert.match(server, /nightmareSequenceGate\.wait\(task\.id/);
@@ -48,4 +52,14 @@ test("later sequence teams retry pillow preparation ten times then skip", () => 
   assert.match(runner, /NIGHTMARE_PREPARATION_RETRY_DELAY_MS = 10_000/);
   assert.match(runner, /await this\.dismissChallenge\(team\)/);
   assert.match(runner, /reconnectAllAfterPreparationFailure/);
+});
+
+test("nightmare challenge runs free lottery after all participating accounts finish", () => {
+  assert.match(server, /runNightmareLotteryAfterChallenge\(\{/);
+  assert.match(server, /lotterySettings: nightmareExecution\.lottery/);
+  assert.match(
+    lottery,
+    /nightmare_claimweekreward[\s\S]*nightmare_clickturntable/,
+  );
+  assert.match(lottery, /nightmare_claimturnrewardtimes|claimFiveDrawReward/);
 });

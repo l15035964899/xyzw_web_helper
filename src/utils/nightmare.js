@@ -28,9 +28,13 @@ export function createEmptyNightmareTeam(index = 0) {
 }
 
 export const defaultNightmareSettings = {
-  version: 1,
+  version: 2,
   teams: [createEmptyNightmareTeam(0)],
   charm: defaultNightmareCharmSettings,
+  lottery: {
+    enabled: true,
+    maxDraws: 100,
+  },
 };
 
 export function cloneNightmareSettings(settings) {
@@ -91,6 +95,14 @@ export function buildNightmareSequencePlan(teams = []) {
 
 export function sanitizeNightmareSettings(settings) {
   const value = cloneNightmareSettings(settings);
+  value.version = 2;
+  value.lottery = {
+    enabled: value.lottery?.enabled !== false,
+    maxDraws: Math.min(
+      200,
+      Math.max(1, Math.trunc(Number(value.lottery?.maxDraws) || 100)),
+    ),
+  };
   value.teams = Array.isArray(value.teams) ? value.teams.slice(0, 3) : [];
   for (const team of value.teams) {
     team.enabled = team.enabled !== false;

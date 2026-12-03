@@ -2621,6 +2621,16 @@
             </div>
           </div>
           <div
+            v-if="taskForm.selectedTasks.includes('nightmareAutoLottery')"
+            class="setting-item"
+          >
+            <label class="setting-label">十殿领取铃铛并自动寻宝</label>
+            <n-alert type="info" :bordered="false">
+              先领取本周已通关铃铛，再用完免费寻宝次数；每完成 5
+              次会自动领取额外机会。不会购买付费次数。
+            </n-alert>
+          </div>
+          <div
             v-if="taskForm.selectedTasks.includes('nightmareCharmPurchase')"
             class="setting-item"
           >
@@ -4831,7 +4841,11 @@ const taskGroupDefinitions = [
   {
     name: "nightmare",
     label: "十殿",
-    tasks: ["nightmareChallenge", "nightmareCharmPurchase"],
+    tasks: [
+      "nightmareChallenge",
+      "nightmareCharmPurchase",
+      "nightmareAutoLottery",
+    ],
   },
 ];
 

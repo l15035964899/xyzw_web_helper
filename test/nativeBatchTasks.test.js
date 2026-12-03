@@ -1021,3 +1021,68 @@ test("scheduled charm task uses its own layer selection and target counts", asyn
   assert.equal(results[0].status, "success");
   assert.deepEqual(results[0].missing, []);
 });
+
+test("scheduled ten-hall lottery claims bells and uses free compass chances", async () => {
+  const calls = [];
+  let chanceCount = 1;
+  let bookScore = 4;
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "nightmare_getroleinfo") {
+        return {
+          weekAward: {
+            maxLevel: 8,
+            levelReward: Object.fromEntries(
+              [1, 2, 3, 4, 5, 6, 7, 8].map((level) => [String(level), 1]),
+            ),
+            turntableCnt: 0,
+            turntableLeftCnt: chanceCount,
+          },
+          nightMareData: {
+            roleId: 257709231,
+            bookScore,
+            turnRewardTime: 0,
+          },
+        };
+      }
+      if (cmd === "nightmare_clickturntable") {
+        chanceCount -= 1;
+        bookScore += 1;
+        return {
+          weekAward: {
+            maxLevel: 8,
+            levelReward: {},
+            turntableCnt: 1,
+            turntableLeftCnt: chanceCount,
+          },
+          nightMareData: {
+            roleId: 257709231,
+            bookScore,
+            turnRewardTime: 0,
+          },
+          reward: [{ type: 3, itemId: 1023, value: 5 }],
+          confIdList: [1],
+        };
+      }
+      return {};
+    },
+  };
+
+  const results = await runNativeBatchTask("nightmareAutoLottery", client, {
+    token: { id: "account-a", name: "德凯撒-0-257709231" },
+    task: {
+      options: {
+        nightmare: { lottery: { enabled: true, maxDraws: 1 } },
+      },
+    },
+  });
+
+  assert.equal(results[0].success, true);
+  assert.match(results[0].message, /实际寻宝 1/);
+  assert.equal(
+    calls.filter(({ cmd }) => cmd === "nightmare_clickturntable").length,
+    1,
+  );
+  assert.equal(chanceCount, 0);
+});
