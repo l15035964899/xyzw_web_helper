@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { purchaseClubMonthlyStoreItems } from "./clubMonthlyStore.js";
 import { fillHangUpTime } from "./dailyTaskState.js";
 import {
   runArenaFights,
@@ -1478,6 +1479,17 @@ async function runBuyLegionGoods(client, token, task) {
   };
 }
 
+async function runClubMonthlyStorePurchase(client, token, task) {
+  const { send } = createRunner(client, token, task);
+  const result = await purchaseClubMonthlyStoreItems(send);
+  return result.results.map(({ success, status, message, cmd }) => ({
+    cmd,
+    success,
+    status,
+    message,
+  }));
+}
+
 function normalizeMarketItems(options) {
   return normalizePurchaseList(
     options.blackMarketPurchaseList,
@@ -2010,6 +2022,11 @@ export const NATIVE_TASK_CATALOG = {
     name: "一键竞技场补齐",
     group: "monthly",
   },
+  clubMonthlyStorePurchase: {
+    name: "俱乐部月度商店购买",
+    group: "monthly",
+    description: "补购白玉、军团币和斑点蛋，按服务器实时月度上限执行",
+  },
   batchClaimFreeEnergy: {
     name: "一键领取怪异塔免费道具",
     group: "weirdTower",
@@ -2193,6 +2210,8 @@ export async function runNativeBatchTask(key, client, context) {
           wait: context.wait,
         }),
       ];
+    case "clubMonthlyStorePurchase":
+      return runClubMonthlyStorePurchase(client, token, task);
     case "batchClaimFreeEnergy":
       return [await runFreeEnergy(client, token, task)];
     case "skinChallenge":

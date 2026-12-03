@@ -61,6 +61,46 @@ test("batch box task applies configured type and count", async () => {
   assert.match(results[0].message, /25/);
 });
 
+test("club monthly store task uses the captured query and purchase protocol", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "legion_storegoodslist") {
+        return { buyGoods: { 8: 0, 9: 0, 205: 0 } };
+      }
+      if (cmd === "legion_storebuygoods") {
+        const quantity = Number(params.num) || 1;
+        return {
+          buyGoods: {
+            8: params.id === 8 ? quantity : 0,
+            9: params.id === 9 ? quantity : 0,
+            205: params.id === 205 ? quantity : 0,
+          },
+        };
+      }
+      return {};
+    },
+  };
+
+  const results = await runNativeBatchTask("clubMonthlyStorePurchase", client, {
+    token: token(),
+    task: { options: {} },
+  });
+  assert.deepEqual(
+    calls
+      .filter(({ cmd }) => cmd === "legion_storebuygoods")
+      .map(({ params }) => params),
+    [
+      { id: 8, num: 0 },
+      { id: 9, num: 0 },
+      { id: 205, num: 4 },
+    ],
+  );
+  assert.equal(results.length, 3);
+  assert.ok(results.every(({ success }) => success));
+});
+
 test("weird tower aggregate skips accounts whose module is closed", async () => {
   const calls = [];
   const client = {

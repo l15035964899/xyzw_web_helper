@@ -57,6 +57,7 @@ export const availableTasks = [
   { label: "竞技场清票", value: "batchArenaClearTickets" },
   { label: "一键钓鱼补齐", value: "batchTopUpFish" },
   { label: "一键竞技场补齐", value: "batchTopUpArena" },
+  { label: "俱乐部月度商店购买", value: "clubMonthlyStorePurchase" },
   { label: "一键领取怪异塔免费道具", value: "batchClaimFreeEnergy" },
   { label: "一键换皮闯关", value: "skinChallenge" },
   { label: "一键购买四圣碎片", value: "legion_storebuygoods" },

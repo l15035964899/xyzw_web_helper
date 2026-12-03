@@ -52,7 +52,7 @@
           <div class="schedule-toolbar">
             <div class="schedule-summary">
               <n-tag type="info" round size="small">
-                共 {{ scheduledTasks.length }} 个 NAS 定时任务
+                共 {{ scheduledTasks.length }} 个服务器定时任务
               </n-tag>
               <span v-if="shortestCountdownTask" class="schedule-next">
                 即将执行：{{ shortestCountdownTask.task.name }}
@@ -74,7 +74,7 @@
                 查看定时任务
               </n-button>
               <n-button size="small" @click="openServerAccounts">
-                NAS 账号
+                服务器账号
               </n-button>
               <n-button
                 size="small"
@@ -711,6 +711,13 @@
                 </n-button>
                 <n-button
                   size="small"
+                  @click="clubMonthlyStorePurchase"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  俱乐部月度商店购买
+                </n-button>
+                <n-button
+                  size="small"
                   @click="openWarGuessModal"
                   :disabled="
                     isRunning ||
@@ -747,7 +754,7 @@
                   class="log-source-switch"
                 >
                   <n-radio-button value="local">本页</n-radio-button>
-                  <n-radio-button value="server">NAS</n-radio-button>
+                  <n-radio-button value="server">服务器</n-radio-button>
                 </n-radio-group>
               </div>
               <div class="log-header-controls">
@@ -2038,17 +2045,17 @@
       </n-space>
     </n-modal>
 
-    <!-- NAS Accounts Modal -->
+    <!-- Server Accounts Modal -->
     <n-modal
       v-model:show="showServerAccountsModal"
       preset="card"
-      title="NAS 账号"
+      title="服务器账号"
       style="width: 90%; max-width: 680px"
     >
       <n-space vertical :size="12">
         <n-space justify="space-between">
           <n-text depth="3">
-            共 {{ serverAccounts.length }} 个账号，定时任务使用 NAS 账号 ID。
+            共 {{ serverAccounts.length }} 个账号，定时任务使用服务器账号 ID。
           </n-text>
           <n-space>
             <n-button size="small" @click="loadServerAccounts"> 刷新 </n-button>
@@ -2099,7 +2106,7 @@
         </div>
         <n-empty
           v-if="serverAccounts.length === 0"
-          description="NAS 中还没有账号"
+          description="服务器中还没有账号"
         />
       </n-space>
     </n-modal>
@@ -2369,6 +2376,17 @@
               100 次。竞技场仅在上海时间 06:00-22:00
               开放，其他时间会记录日志并跳过。
             </div>
+          </div>
+          <div
+            v-if="taskForm.selectedTasks.includes('clubMonthlyStorePurchase')"
+            class="setting-item"
+          >
+            <label class="setting-label">俱乐部月度商店购买</label>
+            <n-alert type="info" :bordered="false">
+              每次执行先读取服务器本月已购数量，再补购助威商店白玉 1 个、军团币
+              1 个，以及盐晶商店斑点蛋 4
+              个。已达上限的商品会跳过，购买结果未知时只复查、不重复扣款。
+            </n-alert>
           </div>
           <div
             v-if="taskForm.selectedTasks.includes('nightmareCharmPurchase')"
@@ -3434,6 +3452,7 @@ import {
   defaultNightmareCharmSettings,
   defaultNightmareSettings,
 } from "@/utils/nightmare";
+import { confirmScheduledTaskDeletion } from "@/utils/scheduledTaskDeletion";
 import {
   getScheduleTokenValue,
   hasSelectedScheduleTokens,
@@ -3991,7 +4010,7 @@ const batchSettings = reactive({
   refreshInterval: 360, // 分钟
 });
 
-// Load batch settings from NAS with a local cache fallback.
+// Load batch settings from the server with a local cache fallback.
 const loadBatchSettings = async ({ fromServer = false } = {}) => {
   try {
     const saved = localStorage.getItem("batchSettings");
@@ -4052,13 +4071,13 @@ const serverBatchSettingsPayload = () => ({
   nightmare: cloneNightmareSettings(batchSettings.nightmare),
 });
 
-// Save NAS-owned execution settings and mirror them locally.
+// Save server-owned execution settings and mirror them locally.
 const saveBatchSettings = async () => {
   try {
     const saved = await saveServerBatchSettings(serverBatchSettingsPayload());
     Object.assign(batchSettings, saved || {});
     localStorage.setItem("batchSettings", JSON.stringify(batchSettings));
-    message.success("NAS 定时任务设置已保存");
+    message.success("服务器定时任务设置已保存");
     showBatchSettingsModal.value = false;
   } catch (error) {
     console.error("Failed to save batch settings:", error);
@@ -4102,7 +4121,7 @@ watch([weirdTowerMaxClimb, giftQuantity], () => {
   }
   supplementalSettingsSaveTimer = setTimeout(() => {
     saveServerBatchSettings(serverBatchSettingsPayload()).catch((error) => {
-      console.warn("保存 NAS 扩展任务设置失败:", error.message);
+      console.warn("保存服务器扩展任务设置失败:", error.message);
     });
   }, 500);
 });
@@ -4317,7 +4336,7 @@ const taskGroupDefinitions = [
   {
     name: "monthly",
     label: "月度",
-    tasks: ["batchTopUpFish", "batchTopUpArena"],
+    tasks: ["batchTopUpFish", "batchTopUpArena", "clubMonthlyStorePurchase"],
   },
   {
     name: "nightmare",
@@ -4388,7 +4407,7 @@ const manualExecuteTask = async (task) => {
 
   executingTaskIds.value.push(task.id);
   try {
-    message.info(`已在 NAS 触发任务: ${task.name}`);
+    message.info(`已在服务器触发任务: ${task.name}`);
     await runServerSchedule(task.id);
     if (logSource.value === "server") await loadServerLogs();
     while (true) {
@@ -4398,10 +4417,10 @@ const manualExecuteTask = async (task) => {
       await loadServerLogs();
     }
     await Promise.all([loadScheduledTasks(), loadServerLogs()]);
-    message.success(`${task.name} 已在 NAS 执行结束`);
+    message.success(`${task.name} 已在服务器执行结束`);
   } catch (e) {
     console.error(`执行任务 ${task.name} 失败:`, e);
-    message.error(`NAS 任务 ${task.name} 执行失败：${e.message}`);
+    message.error(`服务器任务 ${task.name} 执行失败：${e.message}`);
   } finally {
     executingTaskIds.value = executingTaskIds.value.filter(
       (id) => id !== task.id,
@@ -4460,14 +4479,14 @@ const openTaskRunLogs = async (task) => {
   await loadTaskRunLogs();
 };
 
-// Load scheduled tasks from NAS
+// Load scheduled tasks from the server
 const loadScheduledTasks = async () => {
   scheduledTasksLoading.value = true;
   try {
     scheduledTasks.value = await loadServerSchedules();
   } catch (error) {
-    console.error("Failed to load NAS scheduled tasks:", error);
-    message.error(`读取 NAS 定时任务失败：${error.message}`);
+    console.error("Failed to load server scheduled tasks:", error);
+    message.error(`读取服务器定时任务失败：${error.message}`);
   } finally {
     scheduledTasksLoading.value = false;
   }
@@ -4623,7 +4642,7 @@ const editTask = async (task) => {
 let cronPreviewTimer = null;
 let cronPreviewSequence = 0;
 
-// Validate and preview Cron with NAS as the authoritative source.
+// Validate and preview Cron with the server as the authoritative source.
 const parseCronExpression = (expression) => {
   if (cronPreviewTimer) clearTimeout(cronPreviewTimer);
   const value = String(expression || "").trim();
@@ -4792,7 +4811,7 @@ const saveTask = async () => {
     });
     await loadScheduledTasks();
   } catch (error) {
-    message.error(`保存 NAS 定时任务失败：${error.message}`);
+    message.error(`保存服务器定时任务失败：${error.message}`);
     return;
   }
 
@@ -4803,24 +4822,29 @@ const saveTask = async () => {
   message.success("定时任务已保存");
 };
 
-// Delete task
-const deleteTask = async (taskId) => {
+// Delete task only after an explicit confirmation.
+const deleteTask = (taskId) => {
   const task = scheduledTasks.value.find((t) => t.id === taskId);
-  if (task) {
-    try {
-      await deleteServerSchedule(taskId);
-      await loadScheduledTasks();
-    } catch (error) {
-      message.error(`删除 NAS 定时任务失败：${error.message}`);
-      return;
-    }
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `=== 定时任务 ${task.name} 已删除 ===`,
-      type: "info",
-    });
-    message.success("定时任务已删除");
-  }
+  if (!task) return;
+
+  confirmScheduledTaskDeletion(task, {
+    confirm: (options) => dialog.warning(options),
+    onConfirm: async (confirmedTask) => {
+      try {
+        await deleteServerSchedule(confirmedTask.id);
+        await loadScheduledTasks();
+      } catch (error) {
+        message.error(`删除服务器定时任务失败：${error.message}`);
+        return;
+      }
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: `=== 定时任务 ${confirmedTask.name} 已删除 ===`,
+        type: "info",
+      });
+      message.success("定时任务已删除");
+    },
+  });
 };
 
 // Toggle task enabled state
@@ -4831,7 +4855,7 @@ const toggleTaskEnabled = async (taskId, enabled) => {
       await setServerScheduleEnabled(taskId, enabled);
       await loadScheduledTasks();
     } catch (error) {
-      message.error(`更新 NAS 定时任务失败：${error.message}`);
+      message.error(`更新服务器定时任务失败：${error.message}`);
       return;
     }
     message.success(`定时任务已${enabled ? "启用" : "禁用"}`);
@@ -5077,7 +5101,7 @@ const importConfig = async ({ file }) => {
         const migrated = await migrateLegacyScheduledTasks();
         await loadScheduledTasks();
         message.success(
-          `导入成功: ${importedTokens} 个新账号, ${importedTasks} 个新配置项；NAS 新增 ${migrated.imported} 个任务`,
+          `导入成功: ${importedTokens} 个新账号, ${importedTasks} 个新配置项；服务器新增 ${migrated.imported} 个任务`,
         );
       } catch (parseError) {
         console.error("Parse error:", parseError);
@@ -5294,7 +5318,7 @@ const loadServerAccounts = async ({ quiet = false } = {}) => {
     serverAccounts.value = Array.isArray(accounts) ? accounts : [];
     return serverAccounts.value;
   } catch (error) {
-    if (!quiet) message.error(`读取 NAS 账号失败：${error.message}`);
+    if (!quiet) message.error(`读取服务器账号失败：${error.message}`);
     throw error;
   }
 };
@@ -5333,7 +5357,7 @@ const syncAccountsToNas = ({ quiet = false } = {}) => {
       }
       return result;
     } catch (error) {
-      if (!quiet) message.error(`同步 NAS 账号失败：${error.message}`);
+      if (!quiet) message.error(`同步服务器账号失败：${error.message}`);
       throw error;
     } finally {
       syncingNasAccounts.value = false;
@@ -5360,14 +5384,14 @@ const toggleServerAccount = async (account, enabled) => {
     });
     await loadServerAccounts({ quiet: true });
   } catch (error) {
-    message.error(`更新 NAS 账号失败：${error.message}`);
+    message.error(`更新服务器账号失败：${error.message}`);
   }
 };
 
 const deleteServerAccount = (account) => {
   dialog.warning({
-    title: "删除 NAS 账号",
-    content: `确定从 NAS 删除“${account.name}”吗？对应本机缓存也会移除。`,
+    title: "删除服务器账号",
+    content: `确定从服务器删除“${account.name}”吗？对应本机缓存也会移除。`,
     positiveText: "删除",
     negativeText: "取消",
     onPositiveClick: async () => {
@@ -5393,9 +5417,9 @@ const deleteServerAccount = (account) => {
         }
         await loadServerAccounts({ quiet: true });
         await loadScheduledTasks();
-        message.success("NAS 账号已删除");
+        message.success("服务器账号已删除");
       } catch (error) {
-        message.error(`删除 NAS 账号失败：${error.message}`);
+        message.error(`删除服务器账号失败：${error.message}`);
       }
     },
   });
@@ -5417,10 +5441,10 @@ const handleManualLeaseLost = (event) => {
   }
   addLog({
     time: new Date().toLocaleTimeString(),
-    message: `NAS 手动执行租约已失效，正在停止手动任务：${event.detail?.error || "未知原因"}`,
+    message: `服务器手动执行租约已失效，正在停止手动任务：${event.detail?.error || "未知原因"}`,
     type: "error",
   });
-  message.error("NAS 手动执行租约已失效，手动任务已停止");
+  message.error("服务器手动执行租约已失效，手动任务已停止");
 };
 
 // Debug: Log initial state when component mounts
@@ -5440,11 +5464,11 @@ onMounted(() => {
         `浏览器定时任务迁移完成：新增 ${migrated.imported}，跳过 ${migrated.skipped}，失败 ${migrated.failed}`,
       );
     } else if (migrated.imported) {
-      message.success(`已迁移 ${migrated.imported} 个浏览器定时任务到 NAS`);
+      message.success(`已迁移 ${migrated.imported} 个浏览器定时任务到服务器`);
     }
   })().catch((error) => {
-    console.warn("初始化 NAS 批量任务状态失败:", error.message);
-    message.error(`初始化 NAS 定时任务失败：${error.message}`);
+    console.warn("初始化服务器批量任务状态失败:", error.message);
+    message.error(`初始化服务器定时任务失败：${error.message}`);
   });
   nextRunRefreshTimer = setInterval(() => {
     loadScheduledTasks().catch(() => {});
@@ -5898,7 +5922,7 @@ const openSettings = async (token) => {
       );
     }
   } catch {
-    // Keep the local mirror when NAS is temporarily unavailable.
+    // Keep the local mirror when the server is temporarily unavailable.
   }
   const saved = loadSettings(token.id);
   Object.assign(currentSettings, saved);
@@ -5926,7 +5950,7 @@ const saveSettings = async () => {
         (item) => item.id === currentSettingsTokenId.value,
       );
       const serverId = token ? scheduleTokenValue(token) : null;
-      if (!serverId) throw new Error("没有找到对应的 NAS 账号");
+      if (!serverId) throw new Error("没有找到对应的服务器账号");
       const settings = { ...currentSettings };
       await requestBatchServer(`/api/tokens/${encodeURIComponent(serverId)}`, {
         method: "PATCH",
@@ -5991,7 +6015,7 @@ const applyTemplate = async () => {
     try {
       const token = tokenStore.gameTokens.find((item) => item.id === tokenId);
       const serverId = token ? scheduleTokenValue(token) : null;
-      if (!serverId) throw new Error("账号未同步到 NAS");
+      if (!serverId) throw new Error("账号未同步到服务器");
       const accountSettings = {
         ...template.settings,
         templateId: template.id,
@@ -6539,7 +6563,7 @@ const loadServerLogs = async () => {
       limit: logTypeFilter.value === "all" ? 300 : 5000,
     });
   } catch (error) {
-    message.error(`读取 NAS 日志失败：${error.message}`);
+    message.error(`读取服务器日志失败：${error.message}`);
   } finally {
     serverLogsLoading.value = false;
   }
@@ -6614,7 +6638,7 @@ const ensureConnection = async (
     })
     .filter(Boolean);
   await ensureManualLease(leaseTokenIds).catch((error) => {
-    throw new Error(`获取 NAS 手动执行租约失败：${error.message}`);
+    throw new Error(`获取服务器手动执行租约失败：${error.message}`);
   });
 
   const status = tokenStore.getWebSocketStatus(tokenId);
@@ -6826,6 +6850,7 @@ const tasksStore = createTasksStore(createTaskDeps());
 const {
   legion_storebuygoods,
   legionStoreBuySkinCoins,
+  clubMonthlyStorePurchase,
   store_syncpurchaseconfig,
   store_purchase,
   collection_claimfreereward,

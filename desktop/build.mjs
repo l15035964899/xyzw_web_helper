@@ -44,10 +44,12 @@ try {
     });
   }
   await fs.mkdir(path.join(work, "render-backend/lib"), { recursive: true });
-  await fs.copyFile(
-    path.join(root, "render-backend/lib/weeklyStore.js"),
-    path.join(work, "render-backend/lib/weeklyStore.js"),
-  );
+  for (const file of ["clubMonthlyStore.js", "weeklyStore.js"]) {
+    await fs.copyFile(
+      path.join(root, `render-backend/lib/${file}`),
+      path.join(work, `render-backend/lib/${file}`),
+    );
+  }
   await fs.symlink(
     path.join(root, "node_modules"),
     path.join(work, "node_modules"),

@@ -4,6 +4,7 @@
  * store_syncpurchaseconfig, collection_claimfreereward
  */
 
+import { purchaseClubMonthlyStoreItems } from "../../../render-backend/lib/clubMonthlyStore.js";
 import { detectWeeklyStoreState } from "../../../render-backend/lib/weeklyStore.js";
 import {
   compareBlackMarketPurchaseLists,
@@ -763,9 +764,77 @@ export function createTasksStore(deps) {
     shouldStop.value = false;
   };
 
+  /**
+   * 按服务器本月已购数量补购俱乐部月度商店商品。
+   */
+  const clubMonthlyStorePurchase = async () => {
+    if (selectedTokens.value.length === 0) return;
+
+    isRunning.value = true;
+    shouldStop.value = false;
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((item) => item.id === tokenId);
+      try {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `=== 开始补购俱乐部月度商店: ${token.name} ===`,
+          type: "info",
+        });
+        await ensureConnection(tokenId);
+        const result = await purchaseClubMonthlyStoreItems(
+          (cmd, params, timeout) =>
+            tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout),
+          {
+            log: (message, type = "info") => {
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `${token.name}: ${message}`,
+                type: type === "warning" ? "warning" : type,
+              });
+            },
+          },
+        );
+        tokenStatus.value[tokenId] = result.failed ? "failed" : "completed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name}: 俱乐部月度商店购买结束，本次补购 ${result.purchased} 个，失败 ${result.failed} 项`,
+          type: result.failed ? "error" : "success",
+        });
+      } catch (error) {
+        tokenStatus.value[tokenId] = "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name}: 俱乐部月度商店购买失败: ${error.message}`,
+          type: "error",
+        });
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} 连接已关闭 (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+          type: "info",
+        });
+      }
+    });
+
+    await Promise.all(taskPromises);
+    currentRunningTokenId.value = null;
+    isRunning.value = false;
+    shouldStop.value = false;
+  };
+
   return {
     legion_storebuygoods,
     legionStoreBuySkinCoins,
+    clubMonthlyStorePurchase,
     store_purchase,
     store_syncpurchaseconfig,
     collection_claimfreereward,

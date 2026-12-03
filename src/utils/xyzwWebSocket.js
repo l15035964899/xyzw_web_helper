@@ -209,6 +209,7 @@ export function registerDefaultCommands(reg) {
     .register("legion_signin")
     .register("legion_getwarrank")
     .register("legionwar_getdetails")
+    .register("legion_storegoodslist")
     .register("legion_storebuygoods")
     .register("legion_kickout")
     .register("legion_applylist")
@@ -1299,6 +1300,8 @@ export class XyzwWebSocketClient {
       activity_rewardresp: "activity_claimsignreward",
       activity_claimrolluppackresp: "activity_claimrolluppack",
       activity_buystoregoodsresp: "activity_buystoregoods",
+      legion_storegoodslistresp: "legion_storegoodslist",
+      legion_storebuygoodsresp: "legion_storebuygoods",
       bosstower_gethelprankresp: "bosstower_gethelprank",
       // 功法相关响应映射
       legacy_getinforesp: "legacy_getinfo",

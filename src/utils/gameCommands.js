@@ -262,6 +262,19 @@ export class GameCommands {
   }
 
   /**
+   * 读取俱乐部商店本月已购数量
+   */
+  legion_storegoodslist(ack = 0, seq = 0) {
+    return {
+      ack,
+      body: this.g_utils.bon.encode({}),
+      cmd: "legion_storegoodslist",
+      seq,
+      time: Date.now(),
+    };
+  }
+
+  /**
    * 商店刷新
    */
   store_refresh(ack = 0, seq = 0, params = {}) {
