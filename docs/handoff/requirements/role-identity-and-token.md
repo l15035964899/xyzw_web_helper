@@ -37,7 +37,7 @@ role.roleId
 
 1. 阻止本次任务写操作。
 2. 记录角色身份错误。
-3. 如果 NAS 保存了 BIN，尝试用 BIN 刷新 Token。
+3. 如果服务器保存了 BIN，尝试用 BIN 刷新 Token。
 4. 刷新后的 Token 必须重新登录并再次读取真实角色。
 5. 修复成功才继续任务。
 6. 修复失败则停止该账号。
@@ -76,17 +76,17 @@ token-refresh-credentials.json
 
 查询账号 API 不返回 BIN。
 
-浏览器打开游戏时，可通过已认证的单账号临时接口把 NAS BIN 读入内存并注入
+浏览器打开游戏时，可通过已认证的单账号临时接口把服务器 BIN 读入内存并注入
 游戏隔离作用域；该操作不更新 Token、不写入本机持久 BIN，也不改变
 `/api/tokens` 的返回范围。
 
 同步提示规则：
 
-- 浏览器 IndexedDB 没有 BIN，只表示本机没有可上传凭据，不能直接判定 NAS 缺少。
-- 账号同步完成后查询 `/api/token-refresh/status`，以 NAS 实际状态为最终结果。
-- NAS 已配置 BIN 时，本机缺少只显示普通信息提示。
-- 只有 NAS 确实缺少 BIN、Token 同步失败或无法确认 NAS 状态时才显示警告。
-- 从 NAS 恢复账号时不下载 BIN，因此普通 NAS 账号同步不应被当作错误。
+- 浏览器 IndexedDB 没有 BIN，只表示本机没有可上传凭据，不能直接判定服务器缺少。
+- 账号同步完成后查询 `/api/token-refresh/status`，以服务器实际状态为最终结果。
+- 服务器已配置 BIN 时，本机缺少只显示普通信息提示。
+- 只有服务器确实缺少 BIN、Token 同步失败或无法确认服务器状态时才显示警告。
+- 从服务器恢复账号时不下载 BIN，因此普通服务器账号同步不应被当作错误。
 - BIN 导入按账号名末尾的角色 ID 或 `expected_role_id` 识别同一角色，不能仅按 BIN
   文件字节哈希判断。
 - 同一稳定角色只保留一个浏览器 Token；新 BIN 覆盖旧 Token 的凭据和登录态，
@@ -102,7 +102,7 @@ token-refresh-credentials.json
 - 同一时间只执行一个刷新流程
 - 多账号刷新之间默认间隔 2.5 秒
 - 刷新必须发生在账号锁获取之后
-- 浏览器旧 Token 不能覆盖 NAS 新 Token
+- 浏览器旧 Token 不能覆盖服务器新 Token
 
 接口：
 
@@ -118,7 +118,7 @@ PUT  /api/tokens/:id/refresh-credential
 
 正常入口应在重复到达服务器前完成合并：
 
-- NAS hydration 和批量页面同步按稳定角色 ID 自动保留最新 Token。
+- 服务器 hydration 和批量页面同步按稳定角色 ID 自动保留最新 Token。
 - 旧 Token 删除时同步清理 IndexedDB BIN 和 `xyzw_nas_token_id_map`。
 - 服务器账号 ID 保持不变，任务、账号锁和商店配置引用不会断开。
 

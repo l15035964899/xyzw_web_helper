@@ -1,124 +1,235 @@
-# 自动十殿抽奖
+# 十殿自动寻宝
 
-> 状态：待实现，尚未确认十殿抽奖购买协议
-> 目标：在十殿挑战完成后按配置自动消耗抽奖次数并领取奖励
+> 状态：已实现并完成测试账号实机验证（2026-12-03）
+> 目标：十殿挑战结束后领取本周铃铛，用完免费寻宝次数并领取每 5 次额外机会
+> 测试账号：`摸ゆ_德凯撒-0-257709231`
 > 关联功能：[auto-nightmare.md](auto-nightmare.md)
 
-## 1. 已确认的桌面端脚本
+## 1. 页面流程
 
-本地 Windows 客户端缓存中已经找到以下内置脚本：
+游戏入口：
 
-| 脚本 ID | 名称 | 已知作用 |
-|---|---|---|
-| `2150988374` | 十殿自动抽奖-翻转按钮 | 等待 Cocos 场景、自动启动/停止抽奖、扫描次数和奖励 |
-| `2150986535` | 十殿抽奖增强 | 给游戏页面增加自动抽奖开关和按钮回调 |
-| `2150986539` | 十殿增强 | 十殿相关增强，具体抽奖调用仍需协议核对 |
+1. 进入十殿试炼，点击左侧“罗盘”。
+2. 混沌罗盘上的每个铃铛代表一次本周免费寻宝机会。
+3. 点击任意未领取铃铛会一次领取本周全部已通关层奖励。
+4. 点击“翻转”进入罗盘背面“前往寻宝”。
+5. 点击“寻宝觅珍”消耗一次寻宝机会。
+6. 每累计 5 次寻宝，可领取一次额外寻宝机会。
 
-桌面脚本依赖游戏页面内的 `cc`、Cocos 组件、`ModuleManager`、`Configs` 和
-`TipsManager`。它们属于页面注入自动化，不能直接作为 NAS 协议模块执行。
+正常完整通关 8 层会获得 8 次基础寻宝机会。额外机会进度不是逐周清零，
+由 `bookScore - turnRewardTime` 计算；达到 5 后领取，领取后
+`turnRewardTime` 增加 5。
 
-## 2. 待抓取协议
+## 2. 实机抓包协议
 
-完成实现前必须确认：
+### 2.1 查询状态
 
-- 抽奖入口命令和准确参数。
-- 可用抽奖次数字段。
-- 抽奖券/货币物品 ID、消耗数量和余额字段。
-- 单次抽奖与连续抽奖是否使用不同命令。
-- 免费次数、付费次数和活动赠送次数的字段。
-- 单次响应中的奖励列表、倍率、保底或特殊奖励字段。
-- 抽奖记录、累计次数和领取状态。
-- 次数不足、活动未开放、限流和结果未知错误码。
-- 响应超时后重新读取状态的方式，禁止盲目重发。
+```text
+nightmare_getroleinfo({ roleId })
+```
 
-在确认这些字段前，不根据脚本名称猜测网络命令。
+关键响应字段：
 
-## 3. 配置模型
+```text
+weekAward.maxLevel
+weekAward.levelReward
+weekAward.turntableCnt
+weekAward.turntableLeftCnt
+weekAward.turntableReward
+nightMareData.roleId
+nightMareData.bookScore
+nightMareData.turnRewardTime
+```
 
-建议配置：
+说明：
+
+- `levelReward` 是本周已领取的 1～8 层铃铛映射。
+- `maxLevel - levelReward.size` 是当前可领取铃铛数量。
+- `turntableLeftCnt` 是当前可用免费寻宝次数。
+- `turntableCnt` 是当前周罗盘统计值。
+- `turntableReward` 是本周已经抽到的奖励映射。
+- 每 5 次奖励进度为 `bookScore - turnRewardTime`。
+
+### 2.2 一次领取全部铃铛
+
+```text
+nightmare_claimweekreward({})
+```
+
+实机响应：
 
 ```json
 {
-  "enabled": false,
-  "runAfterNightmare": true,
-  "drawMode": "freeOnly",
-  "maxDraws": 10,
-  "reserveItems": 0,
-  "stopOnPaidCost": true,
-  "stopOnUnknownResult": true
+  "reward": [{ "type": 3, "itemId": 1037, "value": 5 }],
+  "rewardLevelList": [1, 2, 3, 4, 5, 6, 7, 8],
+  "weekAward": {
+    "maxLevel": 8,
+    "levelReward": {
+      "1": 1796307252,
+      "2": 1796307252,
+      "3": 1796307252,
+      "4": 1796307252,
+      "5": 1796307252,
+      "6": 1796307252,
+      "7": 1796307252,
+      "8": 1796307252
+    },
+    "turntableLeftCnt": 8
+  }
 }
 ```
 
-规则：
+实机确认一次命令会领取全部已通关铃铛，不需要逐个铃铛发送请求。
 
-- 默认 `enabled=false`，避免升级后自动消耗资源。
-- 默认只使用免费或赠送次数。
-- 付费抽奖必须单独显式开启，并设置最大次数和最低保留量。
-- 每抽前读取当前次数和消耗。
-- 达到 `maxDraws` 或余额低于保留量后停止。
-- 单次结果未知时先重新查询状态，不直接重发。
-- 所有账号分别记录抽奖前后次数、奖励和错误。
+### 2.3 单次寻宝
 
-## 4. 执行方式
+```text
+nightmare_clickturntable({})
+```
 
-建议新增独立任务：
+实机响应：
+
+```json
+{
+  "reward": [{ "type": 3, "itemId": 1023, "value": 5 }],
+  "confIdList": [1],
+  "weekAward": {
+    "turntableReward": {
+      "1": [{ "type": 3, "itemId": 1023, "value": 5 }]
+    },
+    "turntableLeftCnt": 7
+  },
+  "nightMare": {
+    "bookScore": 10
+  }
+}
+```
+
+- 每次请求只消耗一次机会。
+- `confIdList` 对应本次抽中的罗盘奖励配置索引。
+- `reward` 是实际发放奖励。
+- 响应同步返回最新 `weekAward.turntableLeftCnt` 和 `bookScore`。
+
+### 2.4 领取每 5 次奖励机会
+
+```text
+nightmare_claimturnrewardtimes({})
+```
+
+实机确认领取后：
+
+```text
+turntableLeftCnt + 1
+turnRewardTime + 5
+```
+
+本次测试从 5 次进度 `5/5` 领取后，`turnRewardTime` 从 5 变为 10，
+剩余寻宝次数同步增加 1。
+
+## 3. 自动执行状态机
+
+实现位于：
+
+```text
+render-backend/lib/nightmareLottery.js
+```
+
+流程：
+
+1. 调用 `nightmare_getroleinfo` 读取当前周状态并校验真实角色。
+2. `levelReward` 未满 `maxLevel` 时调用一次 `nightmare_claimweekreward`。
+3. 当前 `bookScore - turnRewardTime >= 5` 时领取额外机会。
+4. `turntableLeftCnt > 0` 时逐次调用 `nightmare_clickturntable`。
+5. 每次寻宝后重新判断 5 次奖励进度。
+6. 达到 `maxDraws` 安全上限后停止。
+7. 最后重新查询状态，确认剩余次数、寻宝进度和新增奖励。
+
+安全规则：
+
+- 只使用铃铛提供的免费次数，不购买付费次数。
+- 周奖励已经全部领取时不会重复调用领取命令。
+- 每次寻宝只发送一次。
+- 抽奖结果超时或未知时先重新查询 `bookScore` 和 `turntableLeftCnt`；
+  已消耗则继续，未消耗则停止，不盲目重发。
+- 角色 ID 不一致时立即停止。
+- 单账号失败不影响其他十殿成员。
+
+## 4. 触发方式
+
+### 4.1 十殿挑战结束后自动执行
+
+十殿配置新增“十殿寻宝”选项，默认开启：
+
+```json
+{
+  "lottery": {
+    "enabled": true,
+    "maxDraws": 100
+  }
+}
+```
+
+- 手动单队挑战完成后，处理该队伍全部成员。
+- 自动十殿序列全部队伍结束后，处理所有启用队伍成员并去重。
+- 使用当前账号锁，不绕过账号互斥。
+- 先完成十殿收尾和竞技场阵容恢复，再执行寻宝。
+- 寻宝失败不会回滚已完成的十殿挑战。
+
+### 4.2 独立定时任务
+
+定时任务目录新增：
 
 ```text
 nightmareAutoLottery
 ```
 
-支持两种触发：
+名称：
 
-1. 自动十殿挑战结束后执行。
-2. 用户手动立即执行或单独配置定时任务。
+```text
+十殿领取铃铛并自动寻宝
+```
 
-自动十殿结束后执行时：
+可用于手动触发、混在其他日常任务中，或独立配置 Cron。即使“挑战结束后自动执行”
+关闭，显式选择该任务仍会执行。
 
-- 只处理本次挑战配置中实际参与的账号。
-- 与十殿挑战共用账号锁，不额外建立并发会话。
-- 若抽奖需要使用独立连接，必须遵守同一账号单会话规则。
-- 某账号抽奖失败不能回滚已经完成的十殿挑战。
-- 十殿全局等待期间不启动抽奖。
+## 5. 代码位置
 
-## 5. 页面与日志
+```text
+render-backend/lib/nightmareLottery.js
+render-backend/lib/nightmareSettings.js
+render-backend/lib/nativeBatchTasks.js
+render-backend/server.js
+render-backend/lib/gameClient.js
+src/utils/nightmare.js
+src/components/Nightmare/NightmareConfigModal.vue
+src/views/BatchDailyTasks.vue
+```
 
-配置入口优先放在“十殿配置”中，包含：
+测试：
 
-- 是否启用自动抽奖。
-- 挑战结束后是否自动执行。
-- 免费/付费模式。
-- 最大抽奖次数。
-- 最低保留抽奖券数量。
-- 当前次数预览和最近一次结果。
+```text
+test/nightmareLottery.test.js
+test/nightmare.test.js
+test/nightmareUi.test.js
+test/nightmareSequenceServer.test.js
+test/nativeBatchTasks.test.js
+```
 
-日志至少包含：
+## 6. 实机验证结果
 
-- 账号和角色。
-- 抽奖前后次数。
-- 每次消耗物品和数量。
-- 奖励摘要。
-- 停止原因。
-- 未知结果是否已完成重查。
+测试账号 `257709231` 执行结果：
 
-日志不得输出 Token、BIN、`roleToken`、`sessId`、`connId` 或完整原始协议载荷。
-
-## 6. 实施顺序
-
-1. 手动执行一次单抽并抓取命令、参数和响应。
-2. 再执行一次连续抽奖，确认两者是否一致。
-3. 将命令映射补到 `gameClient.js`。
-4. 实现单账号免费次数抽奖状态机。
-5. 增加结果未知重查和次数上限。
-6. 接入自动十殿挑战结束后的可选执行。
-7. 增加独立手动执行和定时任务。
-8. 使用测试账号验证，不自动消耗正式账号资源。
+1. `nightmare_claimweekreward` 一次领取 8 个铃铛，寻宝次数变为 8。
+2. `nightmare_clickturntable` 成功消耗一次并返回奖励与 `confIdList`。
+3. 寻宝后 `bookScore` 从 9 增加到 10，形成 5 次奖励进度。
+4. `nightmare_claimturnrewardtimes` 成功增加一次机会，`turnRewardTime` 从 5 增加到 10。
 
 ## 7. 验收条件
 
-- 默认配置不会产生任何真实抽奖操作。
-- 次数不足或活动未开放时正常结束。
-- 达到最大次数后不再发送请求。
-- 结果未知时不会重复消耗。
-- 免费次数和付费次数能正确区分。
-- 自动十殿失败或未完成时按配置决定是否抽奖。
-- 任何日志和接口不泄露凭据。
+- 已领取铃铛不会重复领取。
+- 8 个铃铛可以通过一个命令全部领取。
+- 每次寻宝只消耗一次 `turntableLeftCnt`。
+- 每 5 次奖励只领取一次，领取后增加一次机会。
+- 没有免费次数时停止，不购买付费次数。
+- 结果未知时先重查，不重复消耗。
+- 所有日志不输出 Token、BIN、`roleToken`、`sessId` 或 `connId`。

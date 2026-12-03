@@ -1,12 +1,12 @@
 # 自动十殿设计文档
 
-> 状态：自动挑战已实现并部署；自动十殿抽奖待实现
+> 状态：自动挑战和挑战后免费寻宝均已实现并实机验证
 > 实现提交：`3e40df5`、`f6656c7`、`619516e`
 > 最近集成提交：`879203e`
-> 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:6402221-token-dedupe-selfheal`
+> 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:778403e-nightmare-lottery-r2`
 > 入口：批量日常 → 十殿配置
 > 核心文件：`render-backend/lib/nightmareRunner.js`
-> 自动抽奖需求：[nightmare-auto-lottery.md](nightmare-auto-lottery.md)
+> 自动寻宝实现：[nightmare-auto-lottery.md](nightmare-auto-lottery.md)
 
 ## 1. 目标
 
@@ -73,7 +73,7 @@ crossWeek
 | 前端 API | `src/api/nightmare.js` |
 | 后端配置规范化 | `render-backend/lib/nightmareSettings.js` |
 | 建队、房间、挑战、恢复、符咒 | `render-backend/lib/nightmareRunner.js` |
-| NAS API 和定时编排 | `render-backend/server.js` |
+| 服务器 API 和定时编排 | `render-backend/server.js` |
 | 游戏协议 | `render-backend/lib/gameClient.js` |
 | 原生任务挂载 | `render-backend/lib/nativeBatchTasks.js` |
 | 运行状态 | `render-backend/lib/localStore.js`、`nightmare-runs.json` |
@@ -317,7 +317,7 @@ POST  /api/nightmare/charm-purchase
 - 忽略跨周开关，立即完整执行 1～8 层。
 - 仍使用队伍配置中的挑战次数。
 
-十殿序列期间，所有 NAS 定时任务暂停。等待期间同一任务重复触发只保留一次，
+十殿序列期间，所有服务器定时任务暂停。等待期间同一任务重复触发只保留一次，
 序列结束后补跑一次。手动执行普通任务也通过同一闸门等待。
 
 解散确认异常：
@@ -361,7 +361,7 @@ PR：https://github.com/w1249178256/xyzw_web_helper/pull/436
 不能整体合并：
 
 - 依赖游戏页回传 WS 帧重建房间状态。
-- 没有完整的 NAS 跨账号编排。
+- 没有完整的服务器跨账号编排。
 - 没有跨周、重试、解散确认、竞技场恢复和本项目符咒逻辑。
 - 混入大量赛事、商店、推关等无关功能。
 

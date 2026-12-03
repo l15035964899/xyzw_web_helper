@@ -6,7 +6,7 @@
 部署验证：
 
 - 实现提交：`935ca63`
-- 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:6402221-token-dedupe-selfheal`
+- 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:778403e-nightmare-lottery-r2`
 - 功能部署日期：2026-11-27。
 - 线上按钮已改为“领取周常免费礼包”。
 - `安安-0-101336362` 在线上识别为宝箱周，已领取状态识别正常，没有重复发送领取请求。
@@ -80,7 +80,7 @@ activity_buystoregoods
 - `activityId = 7`：宝箱周。
 - 两项活动类型均为 `type = 4`。
 - 读取 `myStoreInfo[activityId].complete[goodsIndex]`，值大于 `0` 表示本周已领取。
-- 线上解码结果中的 `myStoreInfo`、`complete` 可能是 `Map`，前端和 NAS 后端均兼容 `Map` 与普通对象。
+- 线上解码结果中的 `myStoreInfo`、`complete` 可能是 `Map`，前端和服务器后端均兼容 `Map` 与普通对象。
 
 判定：
 
@@ -136,7 +136,7 @@ MM-DD HH:mm:ss
 覆盖：
 
 - 浏览器本页日志
-- NAS 日志
+- 服务器日志
 - 每日任务日志
 
 旧日志如果只保存 `HH:mm:ss`，没有原始日期，只能用格式化当天补齐月日。

@@ -1,13 +1,13 @@
-# XYZW NAS 自动化整体交接方案
+# XYZW 服务器自动化整体交接方案
 
 > 更新时间：2026-12-03 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 本次功能提交：`6402221`
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:6402221-token-dedupe-selfheal`
+> 本次功能提交：`778403e`
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:778403e-nightmare-lottery-r2`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
 > 镜像说明：当前镜像包含俱乐部商店月度/周度任务、Token 稳定角色去重、服务器 BIN
-> 首次连接自动恢复；
+> 首次连接自动恢复和十殿自动领取铃铛/寻宝；
 > 后续服务器迁移应使用对应提交重新构建不可变镜像。
 
 ## 0. 文档定位
@@ -27,23 +27,23 @@
 
 | 项目 | 2026-12-03 状态 |
 | --- | --- |
-| NAS | `192.168.0.222:3002` |
+| 服务器 | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:6402221-token-dedupe-selfheal` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:778403e-nightmare-lottery-r2` |
 | 存储 | `STORE_MODE=local` |
 | 健康接口 | `status=ok`、`activeCrons=12` |
-| NAS 账号 | 12 个，全部启用 |
+| 服务器账号 | 12 个，全部启用 |
 | 角色身份 | 12/12 已验证，0 个身份错误 |
-| NAS 任务 | 共 14 个任务，启用 12 个；以 `/api/tasks` 实时数据为准 |
+| 服务器任务 | 共 14 个任务，启用 12 个；以 `/api/tasks` 实时数据为准 |
 | 十殿任务 | 没有运行中的队伍 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
-| NAS 推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
-| Web/服务端测试 | 411 项串行测试通过 |
+| 服务器推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
+| Web/服务端测试 | 419 项串行测试通过 |
 | 桌面端测试 | 18 项通过 |
 | 桌面端版本 | `2.1.3` |
-| 服务器迁移 | 可行性评估完成；当前仍运行在 NAS，等待服务器环境确认 |
+| 服务器迁移 | 可行性评估完成；当前仍运行在服务器，等待服务器环境确认 |
 
-数量与任务配置是快照。用户会持续修改，写入前必须重新读取 NAS API。
+数量与任务配置是快照。用户会持续修改，写入前必须重新读取服务器 API。
 
 ## 2. Fork 与提交策略
 
@@ -62,7 +62,7 @@ git@github.com:l15035964899/xyzw_web_helper.git
 - 以后直接提交到本地 `main`，通过 `git push fork main` 更新远端。
 - 不推送到 `origin/main`。
 - 没有用户明确的“提交”或“推送”指令时，不提交、不推送；仅修改、验证并按默认规则部署。
-- 功能代码修改并完成相关验证后，默认继续构建、导入并替换 NAS 容器，不需要再次等待“部署”确认。
+- 功能代码修改并完成相关验证后，默认继续构建、导入并替换服务器容器，不需要再次等待“部署”确认。
 - 自动部署授权不包含 `git commit` 或 `git push`；提交和推送仍只在用户明确要求时执行。
 - Commit 使用中文标题和说明。
 - 尽量按功能拆分 commit；共享文件可合理使用 hunk 级拆分。
@@ -81,18 +81,18 @@ origin/main = cf45acf
 
 | 功能 | 文档 | 当前状态 |
 | --- | --- | --- |
-| 自动十殿 | [auto-nightmare.md](requirements/auto-nightmare.md) | 自动挑战已实现；自动抽奖待协议确认 |
-| 自动十殿抽奖 | [nightmare-auto-lottery.md](requirements/nightmare-auto-lottery.md) | 已找到桌面端脚本，待抓取购买协议 |
+| 自动十殿 | [auto-nightmare.md](requirements/auto-nightmare.md) | 自动挑战、阵容恢复和挑战后寻宝均已实现 |
+| 十殿自动寻宝 | [nightmare-auto-lottery.md](requirements/nightmare-auto-lottery.md) | 已抓包、实机验证并接入挑战结束与独立定时任务 |
 | 周常礼包与日志 | [weekly-gifts-and-logs.md](requirements/weekly-gifts-and-logs.md) | 招募周、宝箱周完成，江湖黑市周待抓包 |
-| NAS 调度与任务运行 | [nas-batch-runtime.md](requirements/nas-batch-runtime.md) | 已实现 |
+| 服务器调度与任务运行 | [nas-batch-runtime.md](requirements/nas-batch-runtime.md) | 已实现 |
 | 角色身份与 Token | [role-identity-and-token.md](requirements/role-identity-and-token.md) | 已实现并在线验证 |
-| 桌面端、浏览器与 BIN | [desktop-client-and-bin.md](requirements/desktop-client-and-bin.md) | 已实现 NAS BIN 临时读取 |
+| 桌面端、浏览器与 BIN | [desktop-client-and-bin.md](requirements/desktop-client-and-bin.md) | 已实现服务器 BIN 临时读取 |
 | 日常任务可靠性 | [daily-task-reliability.md](requirements/daily-task-reliability.md) | 已实现主要修复 |
-| NAS 原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，协议、进度、结算和自动恢复均已真实验证 |
+| 服务器原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，协议、进度、结算和自动恢复均已真实验证 |
 | 月末活动补齐 | [monthly-progress-top-up.md](requirements/monthly-progress-top-up.md) | 已实现自适应竞技场补齐和月末执行守卫 |
 | 俱乐部商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 已实现全量商品目录、按账号选择、4 商店小标签页及月度/周度双任务 |
 | 服务器迁移 | [server-deployment.md](requirements/server-deployment.md) | 可行性评估完成，待目标服务器信息 |
-| 服务器界面文案 | [server-branding.md](requirements/server-branding.md) | 已完成用户可见 NAS 文案替换；内部兼容标识保留 |
+| 服务器界面文案 | [server-branding.md](requirements/server-branding.md) | 已完成用户可见服务器文案替换；内部兼容标识保留 |
 | 后续路线 | [future-roadmap.md](requirements/future-roadmap.md) | 只记录尚未完成和待真实验收的事项 |
 
 需求目录另有 [索引](requirements/README.md)。
@@ -103,9 +103,9 @@ origin/main = cf45acf
 
 - Express 托管 Vue 构建产物和 `/api`。
 - Node 进程负责游戏 WebSocket、Cron、账号锁、任务执行、十殿和日志。
-- NAS 本地 JSON/JSONL 是权威数据源。
+- 服务器本地 JSON/JSONL 是权威数据源。
 - 容器端口 `3002:3000`，重启策略 `unless-stopped`。
-- 唯一自动调度源是 NAS `node-cron`。
+- 唯一自动调度源是服务器 `node-cron`。
 
 主要持久文件：
 
@@ -130,25 +130,25 @@ Cloudflare、Render、Supabase 暂不是运行依赖。没有明确授权，不�
 | 批量日常 UI | `src/views/BatchDailyTasks.vue` | 任务、日志、十殿配置入口 |
 | 批量任务定义 | `src/utils/batch/constants.js`、`tasksStore.js` | 任务目录和浏览器任务 |
 | 俱乐部商店 | `clubStoreCatalog.js`、`clubStoreProfiles.js`、`clubMonthlyStore.js` | 商品目录、账号配置、目标解析和补差购买 |
-| NAS API 客户端 | `src/api/*.js` | 前端调用后端 |
+| 服务器 API 客户端 | `src/api/*.js` | 前端调用后端 |
 | 游戏前端协议 | `src/utils/xyzwWebSocket.js`、`gameCommands.js` | 前端命令注册 |
-| NAS 主服务 | `render-backend/server.js` | API、Cron、队列、任务编排和十殿接口 |
-| NAS 游戏连接 | `render-backend/lib/gameClient.js` | Backend WebSocket 和协议映射 |
+| 服务器主服务 | `render-backend/server.js` | API、Cron、队列、任务编排和十殿接口 |
+| 服务器游戏连接 | `render-backend/lib/gameClient.js` | Backend WebSocket 和协议映射 |
 | 原生任务 | `render-backend/lib/nativeBatchTasks.js` | 单账号定时任务 |
 | 调度状态 | `render-backend/lib/dailyTaskRunner.js`、`dailyTaskState.js` | 每日任务执行与官方配置 |
 | 重试 | `render-backend/lib/taskRetry.js` | 安全重试与延期续跑 |
 | 账号锁 | `render-backend/lib/tokenLockQueue.js`、`manualLeaseManager.js` | FIFO 锁与手动租约 |
 | Token | `render-backend/lib/tokenRefresh.js` | BIN 换 Token |
 | 角色身份 | `render-backend/lib/roleIdentity.js`、`src/utils/roleIdentity.js` | 防串号 |
-| 存储 | `render-backend/lib/dataStore.js`、`localStore.js` | NAS 本地/Supabase 适配 |
+| 存储 | `render-backend/lib/dataStore.js`、`localStore.js` | 服务器本地/Supabase 适配 |
 | 日志 | `render-backend/lib/logSanitizer.js`、`logRetention.js`、`taskLogDescriptions.js` | 脱敏、保留和中文描述 |
 | 桌面端 | `desktop/` | Electron、本地代理和临时 BIN |
 | 十殿核心 | `render-backend/lib/nightmareRunner.js`、`nightmareSettings.js` | 建队、挑战、跨周、符咒 |
 | 十殿 UI | `src/components/Nightmare/NightmareConfigModal.vue` | 队伍和出战顺序配置 |
-| NAS 推图会话 | `render-backend/lib/pushSessionManager.js` | 多账号并发、让锁、重启恢复和停止 |
-| NAS 推图单账号 | `render-backend/lib/pushRunner.js` | 连接、计算、战斗、结算核对和重登 |
-| NAS 推图状态 | `render-backend/lib/pushState.js` | 状态规范化、持久化白名单和日志映射 |
-| 主线推关页面 | `src/views/PushingLevels.vue` | 浏览器 / NAS 切换、状态、日志和手动火把 |
+| 服务器推图会话 | `render-backend/lib/pushSessionManager.js` | 多账号并发、让锁、重启恢复和停止 |
+| 服务器推图单账号 | `render-backend/lib/pushRunner.js` | 连接、计算、战斗、结算核对和重登 |
+| 服务器推图状态 | `render-backend/lib/pushState.js` | 状态规范化、持久化白名单和日志映射 |
+| 主线推关页面 | `src/views/PushingLevels.vue` | 浏览器 / 服务器切换、状态、日志和手动火把 |
 | 测试 | `test/*.test.js`、`desktop/test/*.test.cjs` | 服务端、前端和桌面端验证 |
 
 ## 6. 开发前检查
@@ -177,7 +177,7 @@ GET /api/nightmare/status
 GET /api/nightmare/teams/:id/status?refresh=1
 ```
 
-6. 涉及 NAS 推图时额外检查：
+6. 涉及服务器推图时额外检查：
 
 ```text
 GET /api/pushing/status
@@ -216,7 +216,7 @@ GET /api/pushing/status
 ## 8. 安全规则
 
 1. 不输出密码、API Key、Token、`roleToken`、`sessId`、`connId`、完整 BIN。
-2. 不打印 NAS Compose 全文。
+2. 不打印服务器 Compose 全文。
 3. 同一角色通常只允许一个在线会话。
 4. 没有明确要求，不触发真实十殿挑战，避免消耗门票和符咒。
 5. 十殿房间操作只由队长连接发送。
@@ -228,7 +228,7 @@ GET /api/pushing/status
 
 ### 修改后
 
-功能代码完成以下验证后，默认继续执行镜像构建和 NAS 替换流程，不再单独等待部署指令。
+功能代码完成以下验证后，默认继续执行镜像构建和服务器替换流程，不再单独等待部署指令。
 
 ```bash
 node --test test/*.test.js
@@ -244,9 +244,9 @@ git diff --check
 
 桌面端构建隔离测试不要和 `npm run build` 并行执行，因为两者都会读取/改写 `dist`。
 
-### 构建 NAS 镜像
+### 构建服务器镜像
 
-NAS 是 x86_64：
+服务器是 x86_64：
 
 ```bash
 SHA=$(git rev-parse --short HEAD)
@@ -271,7 +271,7 @@ docker buildx build \
 } | ssh nas-lolly "sudo -S -p '' /usr/local/bin/docker load"
 ```
 
-先备份 NAS Compose，再修改 image 标签并重建：
+先备份服务器 Compose，再修改 image 标签并重建：
 
 ```bash
 security find-internet-password \
@@ -329,13 +329,13 @@ GET /api/tasks/runtime
 2. `nightmare-runs.json` 已持久化跨周状态，但运行中队列和缓存仍需通过 API 核实。
 3. 同一账号只能一个会话在线；跨周队伍按成员互斥并行，其余队伍串行执行。
 4. `nightmareRunner.js` 较大，新增复杂逻辑前先补测试。
-5. NAS 镜像是本地导入，不一定已上传 GHCR。
+5. 服务器镜像是本地导入，不一定已上传 GHCR。
 6. 游戏活动规则和错误码可能变化，以实机返回为准。
 7. 周常限时商店只剩江湖黑市周待抓包补充。
 8. Fork 上仍存在历史分支 `codex/v3-refactor`，本次未删除。
 9. 共享主力序列已完成自动测试和单队真机验证，多队跨周仍需实机演练。
-10. NAS 推图已经支持自动恢复，但仍需持续观察长时间运行和未知业务码。
-11. 迁移服务器时必须先停止 NAS，不能允许两个实例同时连接同一批游戏账号。
+10. 服务器推图已经支持自动恢复，但仍需持续观察长时间运行和未知业务码。
+11. 迁移服务器时必须先停止服务器，不能允许两个实例同时连接同一批游戏账号。
 12. 俱乐部月度商店共用 `legion_storebuygoods` 命令，但商品 ID、物品 ID 和月限
     必须继续使用已抓包映射，不能按四圣碎片商品 ID 推断。
 13. 服务器部署完成后只替换用户可见文案，内部 `nas` 标识和旧存储键暂时保留兼容。
@@ -353,11 +353,11 @@ GET /api/tasks/runtime
 [ ] 没有触发未授权的真实游戏操作
 [ ] /health、任务和账号状态正常
 [ ] 目标测试、全量测试、桌面测试、构建通过
-[ ] 功能代码验证后已直接部署并核对 NAS 健康状态
+[ ] 功能代码验证后已直接部署并核对服务器健康状态
 [ ] 提交信息为中文并按功能拆分
 [ ] 推送目标是 fork/main
 [ ] 没有输出敏感值
 [ ] 已更新对应需求文档，而不是继续膨胀总文档
-[ ] 服务器迁移前已停止 NAS 并完成数据快照
-[ ] 服务器部署后已统一用户可见的 NAS 文案
+[ ] 服务器迁移前已停止服务器并完成数据快照
+[ ] 服务器部署后已统一用户可见的服务器文案
 ```
