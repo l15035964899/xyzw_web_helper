@@ -1,13 +1,13 @@
 # XYZW NAS 自动化整体交接方案
 
-> 更新时间：2026-12-02 CST
+> 更新时间：2026-12-03 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 最近发布代码：`879203e`
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:9e86bb0-level-limit-20261201-r1`
+> 本次功能提交：`1f6492a`
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:1f6492a-store-config-tabs`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
-> 镜像说明：单关连续失败 10 次停止推图的代码现提交为 `879203e`；
-> 当前镜像标签基于同一工作区内容构建，后续服务器迁移应改用该提交重新构建不可变镜像。
+> 镜像说明：当前镜像包含俱乐部商店按账号配置、4 个商店小标签页和通用购买执行器；
+> 后续服务器迁移应使用对应提交重新构建不可变镜像。
 
 ## 0. 文档定位
 
@@ -24,21 +24,21 @@
 
 ## 1. 当前状态快照
 
-| 项目 | 2026-11-30 状态 |
+| 项目 | 2026-12-03 状态 |
 | --- | --- |
 | NAS | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:9e86bb0-level-limit-20261201-r1` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:1f6492a-store-config-tabs` |
 | 存储 | `STORE_MODE=local` |
-| 健康接口 | `status=ok`、`activeCrons=13` |
+| 健康接口 | `status=ok`、`activeCrons=12` |
 | NAS 账号 | 12 个，全部启用 |
 | 角色身份 | 12/12 已验证，0 个身份错误 |
-| NAS 任务 | 共 16 个任务，启用 13 个；以 `/api/tasks` 实时数据为准 |
+| NAS 任务 | 共 14 个任务，启用 12 个；以 `/api/tasks` 实时数据为准 |
 | 十殿任务 | 没有运行中的队伍 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
 | NAS 推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
-| Web/服务端测试 | 378 项通过 |
-| 桌面端测试 | 17 项通过 |
+| Web/服务端测试 | 401 项串行测试通过 |
+| 桌面端测试 | 18 项通过 |
 | 桌面端版本 | `2.1.3` |
 | 服务器迁移 | 可行性评估完成；当前仍运行在 NAS，等待服务器环境确认 |
 
@@ -89,7 +89,7 @@ origin/main = cf45acf
 | 日常任务可靠性 | [daily-task-reliability.md](requirements/daily-task-reliability.md) | 已实现主要修复 |
 | NAS 原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，协议、进度、结算和自动恢复均已真实验证 |
 | 月末活动补齐 | [monthly-progress-top-up.md](requirements/monthly-progress-top-up.md) | 已实现自适应竞技场补齐和月末执行守卫 |
-| 俱乐部月度商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 已实现并完成测试账号真实购买验证 |
+| 俱乐部月度商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 已实现全量商品目录、按账号选择、4 商店小标签页和旧任务兼容 |
 | 服务器迁移 | [server-deployment.md](requirements/server-deployment.md) | 可行性评估完成，待目标服务器信息 |
 | 服务器界面文案 | [server-branding.md](requirements/server-branding.md) | 已完成用户可见 NAS 文案替换；内部兼容标识保留 |
 | 后续路线 | [future-roadmap.md](requirements/future-roadmap.md) | 只记录尚未完成和待真实验收的事项 |
@@ -128,6 +128,7 @@ Cloudflare、Render、Supabase 暂不是运行依赖。没有明确授权，不�
 | 前端路由与布局 | `src/router/index.js`、`src/layout/DefaultLayout.vue` | 页面、菜单、主题 |
 | 批量日常 UI | `src/views/BatchDailyTasks.vue` | 任务、日志、十殿配置入口 |
 | 批量任务定义 | `src/utils/batch/constants.js`、`tasksStore.js` | 任务目录和浏览器任务 |
+| 俱乐部商店 | `clubStoreCatalog.js`、`clubStoreProfiles.js`、`clubMonthlyStore.js` | 商品目录、账号配置、目标解析和补差购买 |
 | NAS API 客户端 | `src/api/*.js` | 前端调用后端 |
 | 游戏前端协议 | `src/utils/xyzwWebSocket.js`、`gameCommands.js` | 前端命令注册 |
 | NAS 主服务 | `render-backend/server.js` | API、Cron、队列、任务编排和十殿接口 |
@@ -338,6 +339,9 @@ GET /api/tasks/runtime
     必须继续使用已抓包映射，不能按四圣碎片商品 ID 推断。
 13. 服务器部署完成后只替换用户可见文案，内部 `nas` 标识和旧存储键暂时保留兼容。
 14. 自动十殿抽奖默认只能使用免费或赠送次数，付费抽奖必须单独显式开启。
+15. 未重新保存的旧俱乐部任务仍会兼容回退固定三项；编辑并保存任务后会切换为
+    `clubStoreProfilesRequired=true`。新增账号在使用显式模式前不能自动继承
+    8/9/205。
 
 ## 12. 最终检查清单
 

@@ -13,7 +13,7 @@
 - [角色身份与 Token](docs/handoff/requirements/role-identity-and-token.md)
 - [桌面端与 BIN](docs/handoff/requirements/desktop-client-and-bin.md)
 - [日常任务可靠性](docs/handoff/requirements/daily-task-reliability.md)
-- [俱乐部月度商店](docs/handoff/requirements/club-monthly-stores.md)
+- [俱乐部月度商店与按账号配置](docs/handoff/requirements/club-monthly-stores.md)
 - [服务器迁移](docs/handoff/requirements/server-deployment.md)
 - [服务器界面文案](docs/handoff/requirements/server-branding.md)
 - [后续功能路线](docs/handoff/requirements/future-roadmap.md)
