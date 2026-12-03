@@ -46,6 +46,13 @@
               >
                 十殿配置
               </n-button>
+              <n-button
+                type="warning"
+                size="medium"
+                @click="openClubStoreConfigModal"
+              >
+                俱乐部商店配置
+              </n-button>
             </div>
           </div>
 
@@ -2111,6 +2118,211 @@
       </n-space>
     </n-modal>
 
+    <!-- Club Store Per-account Configuration Modal -->
+    <n-modal
+      v-model:show="showClubStoreConfigModal"
+      preset="card"
+      title="俱乐部商店账号配置"
+      style="width: 94%; max-width: 1040px"
+    >
+      <n-space vertical :size="14">
+        <n-alert type="info" :bordered="false">
+          每个账号独立选择商品，未勾选的商品不会购买。目标数量不能超过官方限购；配置为空或账号停用时会跳过该账号。
+        </n-alert>
+
+        <n-tabs
+          v-if="clubStoreConfigAccounts.length > 0"
+          v-model:value="clubStoreConfigActiveAccountId"
+          type="line"
+          animated
+        >
+          <n-tab-pane
+            v-for="account in clubStoreConfigAccounts"
+            :key="account.id"
+            :name="account.id"
+            :tab="`${account.name} (${clubStoreAccountConfiguredCount(
+              account.id,
+            )})`"
+          >
+            <n-space vertical :size="12">
+              <n-space align="center" justify="space-between" wrap>
+                <n-space align="center">
+                  <n-switch
+                    :value="
+                      getClubStoreConfigProfile(account.id, false)?.enabled !==
+                      false
+                    "
+                    @update:value="
+                      (enabled) =>
+                        setClubStoreAccountEnabled(account.id, enabled)
+                    "
+                  >
+                    <template #checked>启用该账号</template>
+                    <template #unchecked>停用该账号</template>
+                  </n-switch>
+                  <n-tag size="small" type="info">
+                    已选
+                    {{
+                      clubStoreAccountConfiguredCount(account.id)
+                    }}
+                    项
+                  </n-tag>
+                </n-space>
+                <n-button
+                  size="tiny"
+                  type="error"
+                  secondary
+                  @click="clearClubStoreAccount(account.id)"
+                >
+                  清空该账号
+                </n-button>
+              </n-space>
+
+              <n-tabs
+                v-model:value="clubStoreConfigActiveStoreId"
+                type="segment"
+                size="small"
+                class="club-store-tabs"
+              >
+                <n-tab-pane
+                  v-for="group in clubStoreConfigGroups"
+                  :key="group.storeId"
+                  :name="String(group.storeId)"
+                  :tab="`${group.name} ${
+                    clubStoreGroupSelectedCount(account.id, group.storeId)
+                      ? `(${clubStoreGroupSelectedCount(
+                          account.id,
+                          group.storeId,
+                        )})`
+                      : ''
+                  }`"
+                >
+                  <n-space vertical :size="8">
+                    <n-space justify="space-between" align="center">
+                      <span class="club-store-tab-period">
+                        {{
+                          group.refreshPeriod === "weekly"
+                            ? "每周刷新"
+                            : "每月刷新"
+                        }}
+                      </span>
+                      <n-space>
+                        <n-button
+                          size="tiny"
+                          @click="
+                            toggleClubStoreGroup(
+                              account.id,
+                              group.storeId,
+                              true,
+                            )
+                          "
+                        >
+                          全选
+                        </n-button>
+                        <n-button
+                          size="tiny"
+                          @click="
+                            toggleClubStoreGroup(
+                              account.id,
+                              group.storeId,
+                              false,
+                            )
+                          "
+                        >
+                          清空
+                        </n-button>
+                      </n-space>
+                    </n-space>
+                    <div class="club-store-config-grid">
+                      <div
+                        v-for="item in group.items"
+                        :key="item.goodsId"
+                        class="club-store-config-card"
+                        :class="{
+                          selected: isClubStoreItemSelected(
+                            account.id,
+                            item.goodsId,
+                          ),
+                        }"
+                      >
+                        <div class="club-store-config-main">
+                          <n-checkbox
+                            :checked="
+                              isClubStoreItemSelected(
+                                account.id,
+                                item.goodsId,
+                              )
+                            "
+                            @update:checked="
+                              (checked) =>
+                                toggleClubStoreItem(
+                                  account.id,
+                                  item.goodsId,
+                                  checked,
+                                )
+                            "
+                          >
+                            <strong>{{ item.name }}</strong>
+                          </n-checkbox>
+                          <n-input-number
+                            v-if="
+                              isClubStoreItemSelected(
+                                account.id,
+                                item.goodsId,
+                              )
+                            "
+                            size="tiny"
+                            :value="
+                              clubStoreTargetQuantity(
+                                account.id,
+                                item.goodsId,
+                              )
+                            "
+                            :min="1"
+                            :max="item.limit"
+                            :precision="0"
+                            style="width: 76px"
+                            @update:value="
+                              (value) =>
+                                updateClubStoreTargetQuantity(
+                                  account.id,
+                                  item.goodsId,
+                                  value,
+                                )
+                            "
+                          />
+                        </div>
+                        <span class="club-store-config-meta">
+                          每次 {{ item.quantity }} · 限购 {{ item.limit }} ·
+                          {{ item.costItemName }} × {{ item.unitPrice }}
+                        </span>
+                      </div>
+                    </div>
+                  </n-space>
+                </n-tab-pane>
+              </n-tabs>
+            </n-space>
+          </n-tab-pane>
+        </n-tabs>
+
+        <n-space justify="space-between" align="center" wrap>
+          <n-button
+            size="small"
+            secondary
+            @click="copyClubStoreProfileToAllAccounts"
+          >
+            复制当前配置到其他账号
+          </n-button>
+          <n-space>
+            <n-button @click="showClubStoreConfigModal = false">取消</n-button>
+            <n-button type="primary" @click="saveClubStoreProfiles">
+              保存账号配置
+            </n-button>
+          </n-space>
+        </n-space>
+      </n-space>
+    </n-modal>
+
     <!-- Task Modal -->
     <n-modal
       v-model:show="showTaskModal"
@@ -2383,10 +2595,11 @@
           >
             <label class="setting-label">俱乐部月度商店购买</label>
             <n-alert type="info" :bordered="false">
-              每次执行先读取服务器本月已购数量，再补购助威商店白玉 1 个、军团币
-              1 个，以及盐晶商店斑点蛋 4
-              个。已达上限的商品会跳过，购买结果未知时只复查、不重复扣款。
+              每个账号只购买自己的显式配置；未配置或已停用的账号会跳过。每件商品仍以服务器当前周期已购数量为准补差，结果未知时只复查、不重复扣款。
             </n-alert>
+            <div style="font-size: 12px; color: #86909c">
+              请通过页面顶部“俱乐部商店配置”统一配置全部服务器账号。
+            </div>
           </div>
           <div
             v-if="taskForm.selectedTasks.includes('nightmareCharmPurchase')"
@@ -3465,6 +3678,16 @@ import {
 import { sortScheduledTasks } from "@/utils/sortScheduledTasks";
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
 import { getWarGuessActivityState } from "@/utils/warGuessSchedule";
+import {
+  CLUB_STORE_DEFINITIONS,
+  CLUB_STORE_ITEMS,
+  getClubStoreItem,
+} from "../../render-backend/lib/clubStoreCatalog.js";
+import {
+  normalizeClubStoreProfile,
+  normalizeClubStoreProfiles,
+  resolveClubStoreProfile,
+} from "../../render-backend/lib/clubStoreProfiles.js";
 
 // Initialize token store, message service, and task runner
 const tokenStore = useTokenStore();
@@ -4005,6 +4228,7 @@ const batchSettings = reactive({
   reconnectDelay: 1000,
   maxLogEntries: 1000,
   nightmare: cloneNightmareSettings(defaultNightmareSettings),
+  clubStoreProfiles: {},
   // 页面刷新配置
   enableRefresh: false,
   refreshInterval: 360, // 分钟
@@ -4028,6 +4252,9 @@ const loadBatchSettings = async ({ fromServer = false } = {}) => {
         ? batchSettings.blackMarketPurchaseList
         : createDefaultBlackMarketPurchaseList(),
     );
+    batchSettings.clubStoreProfiles = normalizeClubStoreProfiles(
+      batchSettings.clubStoreProfiles,
+    );
     if (fromServer) {
       const serverSettings = await loadServerBatchSettings();
       if (serverSettings?._initialized) {
@@ -4040,6 +4267,9 @@ const loadBatchSettings = async ({ fromServer = false } = {}) => {
       } else {
         Object.assign(batchSettings, serverSettings || {});
       }
+      batchSettings.clubStoreProfiles = normalizeClubStoreProfiles(
+        batchSettings.clubStoreProfiles,
+      );
       weirdTowerMaxClimb.value =
         Number(serverSettings?.weirdTowerMaxClimb) || weirdTowerMaxClimb.value;
       giftQuantity.value =
@@ -4069,6 +4299,9 @@ const serverBatchSettingsPayload = () => ({
   weirdTowerMaxClimb: weirdTowerMaxClimb.value,
   giftQuantity: giftQuantity.value,
   nightmare: cloneNightmareSettings(batchSettings.nightmare),
+  clubStoreProfiles: normalizeClubStoreProfiles(
+    batchSettings.clubStoreProfiles,
+  ),
 });
 
 // Save server-owned execution settings and mirror them locally.
@@ -4201,6 +4434,39 @@ const taskForm = reactive({
   enabled: true, // Whether the task is enabled
 });
 
+const showClubStoreConfigModal = ref(false);
+const clubStoreConfigAccountIds = ref([]);
+const clubStoreConfigActiveAccountId = ref("");
+const clubStoreConfigActiveStoreId = ref("1");
+const clubStoreProfileDraft = ref({});
+const clubStoreConfigGroups = Object.keys(CLUB_STORE_DEFINITIONS).map(
+  (storeId) => {
+    const definition = CLUB_STORE_DEFINITIONS[storeId];
+    return {
+      ...definition,
+      items: CLUB_STORE_ITEMS.filter(
+        (item) => item.storeId === definition.storeId,
+      ),
+    };
+  },
+);
+const clubStoreConfigAccounts = computed(() => {
+  return clubStoreConfigAccountIds.value.map((accountId) => {
+    const id = String(accountId);
+    const account = serverAccounts.value.find(
+      (entry) => String(entry.id) === id,
+    );
+    const token = scheduleTokens.value.find(
+      (entry) => String(scheduleTokenValue(entry)) === id,
+    );
+    return {
+      id,
+      name: account?.name || token?.name || id,
+      server: account?.server || token?.server || "",
+    };
+  });
+});
+
 const charmLayerOptions = [1, 2, 3, 4, 5, 6].map((layer) => ({
   label: `第 ${layer} 层`,
   value: layer,
@@ -4210,6 +4476,209 @@ function resetTaskSpecificOptions() {
   taskForm.charmLayers = [1, 2, 3, 4, 5, 6];
   taskForm.charmTargets = { ...defaultNightmareCharmSettings.targets };
   taskForm.arenaTicketCount = 100;
+}
+
+function cloneClubStoreProfiles(value) {
+  return normalizeClubStoreProfiles(JSON.parse(JSON.stringify(value || {})));
+}
+
+function createLegacyClubStoreProfile() {
+  return normalizeClubStoreProfile({
+    enabled: true,
+    items: [8, 9, 205].map((goodsId) => ({
+      goodsId,
+      targetQuantity: getClubStoreItem(goodsId)?.limit || 1,
+    })),
+  });
+}
+
+function getClubStoreConfigProfile(accountId, create = true) {
+  const id = String(accountId || "");
+  if (!id) return null;
+  if (!clubStoreProfileDraft.value[id] && create) {
+    clubStoreProfileDraft.value[id] = normalizeClubStoreProfile({
+      enabled: true,
+      items: [],
+    });
+  }
+  return clubStoreProfileDraft.value[id] || null;
+}
+
+function clubStoreAccountConfiguredCount(accountId) {
+  const profile = getClubStoreConfigProfile(accountId, false);
+  return profile?.items?.length || 0;
+}
+
+function clubStoreGroupSelectedCount(accountId, storeId) {
+  const goodsIds = new Set(
+    CLUB_STORE_ITEMS.filter(
+      (item) => item.storeId === Number(storeId),
+    ).map((item) => item.goodsId),
+  );
+  return (
+    getClubStoreConfigProfile(accountId, false)?.items?.filter((item) =>
+      goodsIds.has(Number(item.goodsId)),
+    ).length || 0
+  );
+}
+
+function isClubStoreItemSelected(accountId, goodsId) {
+  return Boolean(
+    getClubStoreConfigProfile(accountId, false)?.items?.some(
+      (item) => Number(item.goodsId) === Number(goodsId),
+    ),
+  );
+}
+
+function clubStoreTargetQuantity(accountId, goodsId) {
+  const selected = getClubStoreConfigProfile(accountId, false)?.items?.find(
+    (item) => Number(item.goodsId) === Number(goodsId),
+  );
+  return selected?.targetQuantity || getClubStoreItem(goodsId)?.limit || 1;
+}
+
+function toggleClubStoreItem(accountId, goodsId, checked) {
+  const profile = getClubStoreConfigProfile(accountId);
+  const catalogItem = getClubStoreItem(goodsId);
+  if (!profile || !catalogItem) return;
+  if (checked) {
+    if (
+      profile.items.some((item) => Number(item.goodsId) === Number(goodsId))
+    ) {
+      return;
+    }
+    profile.items.push({
+      goodsId: catalogItem.goodsId,
+      targetQuantity: catalogItem.limit,
+      maxUnitPrice: null,
+    });
+    return;
+  }
+  profile.items = profile.items.filter(
+    (item) => Number(item.goodsId) !== Number(goodsId),
+  );
+}
+
+function updateClubStoreTargetQuantity(accountId, goodsId, value) {
+  const profile = getClubStoreConfigProfile(accountId);
+  const catalogItem = getClubStoreItem(goodsId);
+  const entry = profile?.items?.find(
+    (item) => Number(item.goodsId) === Number(goodsId),
+  );
+  if (!entry || !catalogItem) return;
+  entry.targetQuantity = Math.max(
+    1,
+    Math.min(catalogItem.limit, Math.trunc(Number(value) || catalogItem.limit)),
+  );
+}
+
+function toggleClubStoreGroup(accountId, storeId, checked) {
+  for (const item of CLUB_STORE_ITEMS.filter(
+    (entry) => entry.storeId === Number(storeId),
+  )) {
+    toggleClubStoreItem(accountId, item.goodsId, checked);
+  }
+}
+
+function clearClubStoreAccount(accountId) {
+  clubStoreProfileDraft.value[String(accountId)] = normalizeClubStoreProfile({
+    enabled: true,
+    items: [],
+  });
+}
+
+function setClubStoreAccountEnabled(accountId, enabled) {
+  const profile = getClubStoreConfigProfile(accountId);
+  if (profile) profile.enabled = Boolean(enabled);
+}
+
+function copyClubStoreProfileToAllAccounts() {
+  const sourceId = String(clubStoreConfigActiveAccountId.value || "");
+  const source = getClubStoreConfigProfile(sourceId, false);
+  if (!source) return;
+  for (const accountId of clubStoreConfigAccountIds.value) {
+    if (String(accountId) === sourceId) continue;
+    clubStoreProfileDraft.value[String(accountId)] = normalizeClubStoreProfile(
+      JSON.parse(JSON.stringify(source)),
+    );
+  }
+  message.success("已将当前账号配置复制到其他账号");
+}
+
+async function openClubStoreConfigModal() {
+  try {
+    await loadServerAccounts({ quiet: true });
+  } catch (error) {
+    message.error(`读取服务器账号失败：${error.message}`);
+    return;
+  }
+  const accounts = serverAccounts.value.filter((account) => account?.id);
+  if (accounts.length === 0) {
+    message.warning("服务器中还没有可配置账号");
+    return;
+  }
+
+  clubStoreConfigAccountIds.value = accounts.map((account) =>
+    String(account.id),
+  );
+  clubStoreConfigActiveAccountId.value =
+    clubStoreConfigAccountIds.value[0] || "";
+  clubStoreConfigActiveStoreId.value = "1";
+  clubStoreProfileDraft.value = cloneClubStoreProfiles(
+    batchSettings.clubStoreProfiles,
+  );
+
+  const legacyAccountIds = new Set(
+    scheduledTasks.value
+      .filter(
+        (task) =>
+          task.selectedTasks?.includes("clubMonthlyStorePurchase") &&
+          !task.serverOptions?.clubStoreProfilesRequired,
+      )
+      .flatMap((task) => task.selectedTokens || [])
+      .map(String),
+  );
+  for (const accountId of clubStoreConfigAccountIds.value) {
+    if (Object.hasOwn(clubStoreProfileDraft.value, accountId)) continue;
+    clubStoreProfileDraft.value[accountId] = legacyAccountIds.has(accountId)
+      ? createLegacyClubStoreProfile()
+      : normalizeClubStoreProfile({ enabled: true, items: [] });
+  }
+  showClubStoreConfigModal.value = true;
+}
+
+async function saveClubStoreProfiles() {
+  try {
+    const normalized = normalizeClubStoreProfiles(clubStoreProfileDraft.value);
+    const saved = await saveServerBatchSettings({
+      clubStoreProfiles: normalized,
+    });
+    batchSettings.clubStoreProfiles = normalizeClubStoreProfiles(
+      saved?.clubStoreProfiles || normalized,
+    );
+    localStorage.setItem("batchSettings", JSON.stringify(batchSettings));
+    showClubStoreConfigModal.value = false;
+    message.success("俱乐部商店账号配置已保存");
+  } catch (error) {
+    message.error(`保存俱乐部商店账号配置失败：${error.message}`);
+  }
+}
+
+function taskHasConfiguredClubStoreItems() {
+  return scheduleTokens.value.some((token) => {
+    const selected = taskForm.selectedTokens
+      .map(String)
+      .some(
+        (id) =>
+          id === String(token.id) || id === String(scheduleTokenValue(token)),
+      );
+    if (!selected) return false;
+    const resolved = resolveClubStoreProfile(
+      batchSettings.clubStoreProfiles,
+      scheduleTokenValue(token),
+    );
+    return resolved.targets.length > 0;
+  });
 }
 
 function toggleTaskCharmLayer(layer, checked) {
@@ -4748,6 +5217,15 @@ const saveTask = async () => {
   }
 
   if (
+    taskForm.selectedTasks.includes("clubMonthlyStorePurchase") &&
+    !taskHasConfiguredClubStoreItems()
+  ) {
+    message.warning("请至少为一个已选账号配置俱乐部商店商品");
+    openClubStoreConfigModal();
+    return;
+  }
+
+  if (
     taskForm.selectedTasks.includes("batchApplyLegion") &&
     !Number(taskForm.legionApplyTargetId)
   ) {
@@ -5081,6 +5559,9 @@ const importConfig = async ({ file }) => {
                 ? batchSettings.blackMarketPurchaseList
                 : createDefaultBlackMarketPurchaseList(),
             );
+          batchSettings.clubStoreProfiles = normalizeClubStoreProfiles(
+            batchSettings.clubStoreProfiles,
+          );
           await saveServerBatchSettings(serverBatchSettingsPayload());
           localStorage.setItem("batchSettings", JSON.stringify(batchSettings));
         }
@@ -5414,6 +5895,19 @@ const deleteServerAccount = (account) => {
             "xyzw_nas_token_id_map",
             JSON.stringify(nasTokenIdMap.value),
           );
+        }
+        if (batchSettings.clubStoreProfiles?.[account.id]) {
+          const profiles = cloneClubStoreProfiles(
+            batchSettings.clubStoreProfiles,
+          );
+          delete profiles[account.id];
+          const saved = await saveServerBatchSettings({
+            clubStoreProfiles: profiles,
+          });
+          batchSettings.clubStoreProfiles = normalizeClubStoreProfiles(
+            saved?.clubStoreProfiles || profiles,
+          );
+          localStorage.setItem("batchSettings", JSON.stringify(batchSettings));
         }
         await loadServerAccounts({ quiet: true });
         await loadScheduledTasks();
@@ -7522,6 +8016,49 @@ const stopBatch = () => {
   color: #666;
 }
 
+.club-store-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.club-store-tabs :deep(.n-tabs-nav) {
+  margin-bottom: 8px;
+}
+
+.club-store-tab-period {
+  color: #667085;
+  font-size: 12px;
+}
+
+.club-store-config-card {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--card-color, #fff);
+}
+
+.club-store-config-card.selected {
+  border-color: #1677ff;
+  background: rgba(22, 119, 255, 0.06);
+}
+
+.club-store-config-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.club-store-config-meta {
+  display: block;
+  margin-top: 4px;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .charm-layer-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -7537,6 +8074,10 @@ const stopBatch = () => {
 
 @media (max-width: 640px) {
   .charm-layer-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .club-store-config-grid {
     grid-template-columns: 1fr;
   }
 }

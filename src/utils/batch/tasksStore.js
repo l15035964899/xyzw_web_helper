@@ -4,7 +4,12 @@
  * store_syncpurchaseconfig, collection_claimfreereward
  */
 
-import { purchaseClubMonthlyStoreItems } from "../../../render-backend/lib/clubMonthlyStore.js";
+import { getScheduleTokenValue } from "@/utils/scheduleTokenSelection";
+import {
+  CLUB_MONTHLY_STORE_TARGETS,
+  purchaseClubStoreItems,
+} from "../../../render-backend/lib/clubMonthlyStore.js";
+import { resolveClubStoreProfile } from "../../../render-backend/lib/clubStoreProfiles.js";
 import { detectWeeklyStoreState } from "../../../render-backend/lib/weeklyStore.js";
 import {
   compareBlackMarketPurchaseLists,
@@ -781,17 +786,39 @@ export function createTasksStore(deps) {
 
       tokenStatus.value[tokenId] = "running";
       const token = tokens.value.find((item) => item.id === tokenId);
+      let connectionAttempted = false;
       try {
+        const accountId = getScheduleTokenValue(token);
+        const resolved = resolveClubStoreProfile(
+          batchSettings.clubStoreProfiles || {},
+          accountId,
+        );
+        const targets = resolved.hasProfile
+          ? resolved.targets
+          : CLUB_MONTHLY_STORE_TARGETS;
+        if (targets.length === 0) {
+          tokenStatus.value[tokenId] = "completed";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name}: 未配置俱乐部商店购买商品，已跳过`,
+            type: "info",
+          });
+          return;
+        }
         addLog({
           time: new Date().toLocaleTimeString(),
           message: `=== 开始补购俱乐部月度商店: ${token.name} ===`,
           type: "info",
         });
+        connectionAttempted = true;
         await ensureConnection(tokenId);
-        const result = await purchaseClubMonthlyStoreItems(
+        const result = await purchaseClubStoreItems(
           (cmd, params, timeout) =>
             tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout),
           {
+            targets,
+            resultCmd: "clubMonthlyStorePurchase",
+            currencyBudgets: resolved.profile?.currencyBudgets || null,
             log: (message, type = "info") => {
               addLog({
                 time: new Date().toLocaleTimeString(),
@@ -815,13 +842,15 @@ export function createTasksStore(deps) {
           type: "error",
         });
       } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭 (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
+        if (connectionAttempted) {
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 连接已关闭 (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+            type: "info",
+          });
+        }
       }
     });
 

@@ -3,7 +3,15 @@ import test from "node:test";
 import {
   CLUB_MONTHLY_STORE_TARGETS,
   purchaseClubMonthlyStoreItems,
+  purchaseClubStoreItems,
 } from "../render-backend/lib/clubMonthlyStore.js";
+import {
+  CLUB_STORE_DEFINITIONS,
+  CLUB_STORE_ITEMS,
+  createClubStorePurchaseTarget,
+  getClubStoreItem,
+  listClubStoreItems,
+} from "../render-backend/lib/clubStoreCatalog.js";
 
 function createStoreClient(initial = {}) {
   const buyGoods = { ...initial };
@@ -95,17 +103,97 @@ test("club monthly store purchase verifies an unknown result without resending",
 test("club monthly store targets match the captured live catalogue", () => {
   assert.deepEqual(
     CLUB_MONTHLY_STORE_TARGETS.map(
-      ({ goodsId, storeId, itemId, monthlyLimit }) => ({
+      ({ goodsId, storeId, itemId, targetQuantity }) => ({
         goodsId,
         storeId,
         itemId,
-        monthlyLimit,
+        targetQuantity,
       }),
     ),
     [
-      { goodsId: 8, storeId: 2, itemId: 1022, monthlyLimit: 1 },
-      { goodsId: 9, storeId: 2, itemId: 1014, monthlyLimit: 1 },
-      { goodsId: 205, storeId: 4, itemId: 37011, monthlyLimit: 4 },
+      { goodsId: 8, storeId: 2, itemId: 1022, targetQuantity: 1 },
+      { goodsId: 9, storeId: 2, itemId: 1014, targetQuantity: 1 },
+      { goodsId: 205, storeId: 4, itemId: 37011, targetQuantity: 4 },
     ],
   );
+});
+
+test("club store catalogue contains every captured item without duplicate ids", () => {
+  assert.deepEqual(
+    Object.values(CLUB_STORE_DEFINITIONS).map(
+      ({ storeId, name, refreshPeriod }) => ({
+        storeId,
+        name,
+        refreshPeriod,
+      }),
+    ),
+    [
+      { storeId: 1, name: "盐锭商店", refreshPeriod: "weekly" },
+      { storeId: 2, name: "助威商店", refreshPeriod: "monthly" },
+      { storeId: 3, name: "金盐宝商店", refreshPeriod: "monthly" },
+      { storeId: 4, name: "盐晶商店", refreshPeriod: "monthly" },
+    ],
+  );
+  assert.equal(CLUB_STORE_ITEMS.length, 21);
+  assert.equal(
+    new Set(CLUB_STORE_ITEMS.map(({ goodsId }) => goodsId)).size,
+    21,
+  );
+  assert.deepEqual(
+    [1, 2, 3, 4].map((storeId) => listClubStoreItems(storeId).length),
+    [6, 6, 4, 5],
+  );
+  assert.equal(getClubStoreItem(205).name, "斑点蛋");
+  assert.equal(getClubStoreItem(999), null);
+});
+
+test("generic club store purchase supports every catalogued item", async () => {
+  const client = createStoreClient({ 10: 18 });
+  const result = await purchaseClubStoreItems(
+    (...args) => client.sendWithPromise(...args),
+    {
+      targets: [
+        createClubStorePurchaseTarget(10, {
+          targetQuantity: 20,
+        }),
+      ],
+    },
+  );
+
+  assert.deepEqual(
+    client.calls
+      .filter(({ cmd }) => cmd === "legion_storebuygoods")
+      .map(({ params }) => params),
+    [
+      { id: 10, num: 0 },
+      { id: 10, num: 0 },
+    ],
+  );
+  assert.equal(result.purchased, 2);
+  assert.equal(result.results[0].after, 20);
+  assert.equal(result.results[0].cmd, "clubStorePurchase");
+});
+
+test("club store purchase skips a target that would exceed the currency budget", async () => {
+  const client = createStoreClient({ 10: 18 });
+  const result = await purchaseClubStoreItems(
+    (...args) => client.sendWithPromise(...args),
+    {
+      targets: [
+        createClubStorePurchaseTarget(10, {
+          targetQuantity: 20,
+        }),
+      ],
+      currencyBudgets: {
+        monthly: { 2101: 380 },
+      },
+    },
+  );
+
+  assert.equal(
+    client.calls.filter(({ cmd }) => cmd === "legion_storebuygoods").length,
+    0,
+  );
+  assert.equal(result.results[0].status, "warning");
+  assert.match(result.results[0].message, /超过本月预算/);
 });

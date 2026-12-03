@@ -154,6 +154,11 @@ export function uiTaskToServer(task, { existingOptions = {} } = {}) {
   } else {
     delete options.arenaTicketCount;
   }
+  if (task.selectedTasks?.includes("clubMonthlyStorePurchase")) {
+    options.clubStoreProfilesRequired = true;
+  } else {
+    delete options.clubStoreProfilesRequired;
+  }
 
   return {
     id: task.id || undefined,

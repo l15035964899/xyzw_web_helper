@@ -101,6 +101,71 @@ test("club monthly store task uses the captured query and purchase protocol", as
   assert.ok(results.every(({ success }) => success));
 });
 
+test("club monthly store task uses each account's explicit profile", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "legion_storegoodslist") {
+        return { buyGoods: { 8: 0, 9: 0, 205: 0 } };
+      }
+      if (cmd === "legion_storebuygoods") {
+        return {
+          buyGoods: { 8: 1, 9: 0, 205: 0 },
+        };
+      }
+      return {};
+    },
+  };
+  const results = await runNativeBatchTask("clubMonthlyStorePurchase", client, {
+    token: token(),
+    task: {
+      options: {
+        clubStoreProfilesRequired: true,
+        clubStoreProfiles: {
+          "account-a": {
+            enabled: true,
+            items: [{ goodsId: 8, targetQuantity: 1 }],
+          },
+        },
+      },
+    },
+  });
+
+  assert.deepEqual(
+    calls
+      .filter(({ cmd }) => cmd === "legion_storebuygoods")
+      .map(({ params }) => params),
+    [{ id: 8, num: 0 }],
+  );
+  assert.equal(results.length, 1);
+  assert.match(results[0].message, /白玉购买完成/);
+});
+
+test("explicit-profile club task skips accounts without a profile", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      return {};
+    },
+  };
+  const results = await runNativeBatchTask("clubMonthlyStorePurchase", client, {
+    token: token(),
+    task: {
+      options: {
+        clubStoreProfilesRequired: true,
+        clubStoreProfiles: {},
+      },
+    },
+  });
+
+  assert.deepEqual(calls, []);
+  assert.equal(results[0].success, true);
+  assert.equal(results[0].status, "info");
+  assert.match(results[0].message, /尚未配置/);
+});
+
 test("weird tower aggregate skips accounts whose module is closed", async () => {
   const calls = [];
   const client = {

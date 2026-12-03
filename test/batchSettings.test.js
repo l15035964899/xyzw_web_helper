@@ -52,3 +52,27 @@ test("an explicitly empty dream list remains disabled", () => {
   assert.deepEqual(settings.dreamPurchaseList, []);
   assert.deepEqual(settings.blackMarketPurchaseList, []);
 });
+
+test("club store profiles are normalized and applied to scheduled tasks", () => {
+  const settings = normalizeBatchSettings({
+    clubStoreProfiles: {
+      "account-a": {
+        items: [
+          { goodsId: 8, targetQuantity: 9 },
+          { goodsId: 205, targetQuantity: 2 },
+          { goodsId: 999 },
+        ],
+      },
+    },
+  });
+  assert.deepEqual(settings.clubStoreProfiles["account-a"].items, [
+    { goodsId: 8, targetQuantity: 1, maxUnitPrice: null },
+    { goodsId: 205, targetQuantity: 2, maxUnitPrice: null },
+  ]);
+
+  const task = applyBatchSettingsToTask(
+    { id: "task-a", options: {} },
+    settings,
+  );
+  assert.equal(task.options.clubStoreProfiles["account-a"].items.length, 2);
+});

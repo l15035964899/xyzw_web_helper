@@ -1,7 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { purchaseClubMonthlyStoreItems } from "./clubMonthlyStore.js";
+import {
+  CLUB_MONTHLY_STORE_TARGETS,
+  purchaseClubStoreItems,
+} from "./clubMonthlyStore.js";
+import { resolveClubStoreProfile } from "./clubStoreProfiles.js";
 import { fillHangUpTime } from "./dailyTaskState.js";
 import {
   runArenaFights,
@@ -1480,8 +1484,33 @@ async function runBuyLegionGoods(client, token, task) {
 }
 
 async function runClubMonthlyStorePurchase(client, token, task) {
-  const { send } = createRunner(client, token, task);
-  const result = await purchaseClubMonthlyStoreItems(send);
+  const { options, send } = createRunner(client, token, task);
+  const resolved = resolveClubStoreProfile(
+    options.clubStoreProfiles || {},
+    token.id,
+  );
+  const requireExplicitProfile = Boolean(options.clubStoreProfilesRequired);
+  const targets =
+    !resolved.hasProfile && !requireExplicitProfile
+      ? CLUB_MONTHLY_STORE_TARGETS
+      : resolved.targets;
+  if (targets.length === 0) {
+    return [
+      {
+        cmd: "clubMonthlyStorePurchase",
+        success: true,
+        status: "info",
+        message: resolved.hasProfile
+          ? "该账号未配置俱乐部商店购买商品，已跳过"
+          : "该任务要求账号显式配置商品，当前账号尚未配置，已跳过",
+      },
+    ];
+  }
+  const result = await purchaseClubStoreItems(send, {
+    targets,
+    resultCmd: "clubMonthlyStorePurchase",
+    currencyBudgets: resolved.profile?.currencyBudgets || null,
+  });
   return result.results.map(({ success, status, message, cmd }) => ({
     cmd,
     success,

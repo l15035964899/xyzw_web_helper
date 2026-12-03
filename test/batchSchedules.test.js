@@ -100,3 +100,16 @@ test("nightmare scheduled task is fixed to the Sunday 23:50 sequence", () => {
   assert.equal(body.options.nightmareTeamId, undefined);
   assert.equal(body.options.nightmareSingleTeam, undefined);
 });
+
+test("club monthly task requires explicit per-account profiles", () => {
+  const body = module.uiTaskToServer({
+    name: "俱乐部商店",
+    runType: "daily",
+    runTime: "08:00",
+    selectedTasks: ["clubMonthlyStorePurchase"],
+    selectedTokens: ["account-a", "account-b"],
+    enabled: true,
+  });
+
+  assert.equal(body.options.clubStoreProfilesRequired, true);
+});

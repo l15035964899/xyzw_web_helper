@@ -1,15 +1,8 @@
+import { normalizeClubStoreProfiles } from "./clubStoreProfiles.js";
 import { normalizeNightmareSettings } from "./nightmareSettings.js";
 
 export const DEFAULT_BATCH_SETTINGS = Object.freeze({
-  dreamPurchaseList: [
-    "1-5",
-    "1-6",
-    "2-6",
-    "2-7",
-    "3-5",
-    "3-6",
-    "3-7",
-  ],
+  dreamPurchaseList: ["1-5", "1-6", "2-6", "2-7", "3-5", "3-6", "3-7"],
   blackMarketPurchaseList: [
     { itemId: 2002, discount: 10 },
     { itemId: 2003, discount: 10 },
@@ -29,6 +22,7 @@ export const DEFAULT_BATCH_SETTINGS = Object.freeze({
   weirdTowerMaxClimb: 100,
   giftQuantity: 10,
   nightmare: normalizeNightmareSettings(),
+  clubStoreProfiles: {},
 });
 
 function numberInRange(value, fallback, min, max) {
@@ -76,8 +70,7 @@ function normalizeBlackMarketList(value) {
 export function normalizeBatchSettings(input = {}) {
   const value = input && typeof input === "object" ? input : {};
   const hasDreamList =
-    value.dreamPurchaseList !== undefined &&
-    value.dreamPurchaseList !== null;
+    value.dreamPurchaseList !== undefined && value.dreamPurchaseList !== null;
   const hasBlackMarketList = Array.isArray(value.blackMarketPurchaseList);
   const dreamPurchaseList = normalizeDreamList(value.dreamPurchaseList);
   const blackMarketPurchaseList = normalizeBlackMarketList(
@@ -104,14 +97,10 @@ export function normalizeBatchSettings(input = {}) {
     targetBoxPoints: numberInRange(value.targetBoxPoints, 1000, 1, 10_000),
     receiverId: stringValue(value.receiverId, "").trim(),
     password: stringValue(value.password, ""),
-    weirdTowerMaxClimb: numberInRange(
-      value.weirdTowerMaxClimb,
-      100,
-      1,
-      1000,
-    ),
+    weirdTowerMaxClimb: numberInRange(value.weirdTowerMaxClimb, 100, 1, 1000),
     giftQuantity: numberInRange(value.giftQuantity, 10, 1, 9999),
     nightmare: normalizeNightmareSettings(value.nightmare),
+    clubStoreProfiles: normalizeClubStoreProfiles(value.clubStoreProfiles),
   };
 }
 
@@ -141,6 +130,7 @@ export function applyBatchSettingsToTask(task, settings) {
       giftQuantity: normalized.giftQuantity,
       weirdTowerMaxClimb: normalized.weirdTowerMaxClimb,
       nightmare: normalized.nightmare,
+      clubStoreProfiles: normalized.clubStoreProfiles,
       ...taskOptions,
     },
   };
