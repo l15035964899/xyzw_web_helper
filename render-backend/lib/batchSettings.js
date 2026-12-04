@@ -1,6 +1,9 @@
 import { normalizeClubStoreProfiles } from "./clubStoreProfiles.js";
 import { normalizeNightmareSettings } from "./nightmareSettings.js";
 
+const LEGACY_WEIRD_TOWER_MAX_CLIMB = 100;
+const MAX_WEIRD_TOWER_MAX_CLIMB = 400;
+
 export const DEFAULT_BATCH_SETTINGS = Object.freeze({
   dreamPurchaseList: ["1-5", "1-6", "2-6", "2-7", "3-5", "3-6", "3-7"],
   blackMarketPurchaseList: [
@@ -19,7 +22,7 @@ export const DEFAULT_BATCH_SETTINGS = Object.freeze({
   targetBoxPoints: 1000,
   receiverId: "",
   password: "",
-  weirdTowerMaxClimb: 100,
+  weirdTowerMaxClimb: MAX_WEIRD_TOWER_MAX_CLIMB,
   giftQuantity: 10,
   nightmare: normalizeNightmareSettings(),
   clubStoreProfiles: {},
@@ -29,6 +32,18 @@ function numberInRange(value, fallback, min, max) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
+function normalizeWeirdTowerMaxClimb(value) {
+  const climb = numberInRange(
+    value,
+    MAX_WEIRD_TOWER_MAX_CLIMB,
+    1,
+    MAX_WEIRD_TOWER_MAX_CLIMB,
+  );
+  return climb === LEGACY_WEIRD_TOWER_MAX_CLIMB
+    ? MAX_WEIRD_TOWER_MAX_CLIMB
+    : climb;
 }
 
 function stringValue(value, fallback = "") {
@@ -97,7 +112,7 @@ export function normalizeBatchSettings(input = {}) {
     targetBoxPoints: numberInRange(value.targetBoxPoints, 1000, 1, 10_000),
     receiverId: stringValue(value.receiverId, "").trim(),
     password: stringValue(value.password, ""),
-    weirdTowerMaxClimb: numberInRange(value.weirdTowerMaxClimb, 100, 1, 1000),
+    weirdTowerMaxClimb: normalizeWeirdTowerMaxClimb(value.weirdTowerMaxClimb),
     giftQuantity: numberInRange(value.giftQuantity, 10, 1, 9999),
     nightmare: normalizeNightmareSettings(value.nightmare),
     clubStoreProfiles: normalizeClubStoreProfiles(value.clubStoreProfiles),
@@ -112,26 +127,30 @@ export function applyBatchSettingsToTask(task, settings) {
   const normalized = normalizeBatchSettings(settings);
   const taskOptions =
     task?.options && typeof task.options === "object" ? task.options : {};
+  const options = {
+    boxType: normalized.defaultBoxType,
+    boxCount: normalized.boxCount,
+    fishType: normalized.defaultFishType,
+    fishCount: normalized.fishCount,
+    recruitCount: normalized.recruitCount,
+    targetBoxPoints: normalized.targetBoxPoints,
+    redeemCodes: normalized.cdkCodes,
+    platformType: normalized.cdkPlatformType,
+    blackMarketPurchaseList: normalized.blackMarketPurchaseList,
+    dreamPurchaseList: normalized.dreamPurchaseList,
+    recipientId: normalized.receiverId,
+    securityPassword: normalized.password,
+    giftQuantity: normalized.giftQuantity,
+    weirdTowerMaxClimb: normalized.weirdTowerMaxClimb,
+    nightmare: normalized.nightmare,
+    clubStoreProfiles: normalized.clubStoreProfiles,
+    ...taskOptions,
+  };
+  options.weirdTowerMaxClimb = normalizeWeirdTowerMaxClimb(
+    options.weirdTowerMaxClimb,
+  );
   return {
     ...task,
-    options: {
-      boxType: normalized.defaultBoxType,
-      boxCount: normalized.boxCount,
-      fishType: normalized.defaultFishType,
-      fishCount: normalized.fishCount,
-      recruitCount: normalized.recruitCount,
-      targetBoxPoints: normalized.targetBoxPoints,
-      redeemCodes: normalized.cdkCodes,
-      platformType: normalized.cdkPlatformType,
-      blackMarketPurchaseList: normalized.blackMarketPurchaseList,
-      dreamPurchaseList: normalized.dreamPurchaseList,
-      recipientId: normalized.receiverId,
-      securityPassword: normalized.password,
-      giftQuantity: normalized.giftQuantity,
-      weirdTowerMaxClimb: normalized.weirdTowerMaxClimb,
-      nightmare: normalized.nightmare,
-      clubStoreProfiles: normalized.clubStoreProfiles,
-      ...taskOptions,
-    },
+    options,
   };
 }

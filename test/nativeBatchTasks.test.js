@@ -32,6 +32,12 @@ test("server task picker contains every native scheduled batch task", () => {
   assert.ok(Array.isArray(dreamOption.default));
 });
 
+test("weird tower scheduled task defaults to and caps at 400 climbs", () => {
+  const option = NATIVE_TASK_CATALOG.climbWeirdTower.options[0];
+  assert.equal(option.default, 400);
+  assert.equal(option.max, 400);
+});
+
 test("batch box task applies configured type and count", async () => {
   const calls = [];
   const client = {

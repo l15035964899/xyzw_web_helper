@@ -136,6 +136,7 @@
           class="climb-limit-input"
           type="number"
           min="1"
+          :max="MAX_WEIRD_TOWER_MAX_CLIMB"
           step="1"
           aria-label="怪异塔爬塔次数"
           :disabled="isClimbing || isUsingItems || isMerging"
@@ -192,6 +193,7 @@ import { useTokenStore } from "@/stores/tokenStore";
 import { isSameGameValue } from "@/utils/gameValue.js";
 import {
   DEFAULT_WEIRD_TOWER_MAX_CLIMB,
+  MAX_WEIRD_TOWER_MAX_CLIMB,
   normalizeWeirdTowerMaxClimb,
 } from "@/utils/towerClimbLimit.js";
 

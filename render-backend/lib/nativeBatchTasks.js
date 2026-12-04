@@ -29,7 +29,7 @@ import { detectWeeklyStoreState } from "./weeklyStore.js";
 
 const FISH_TARGET = 320;
 const ARENA_TARGET = 240;
-const DEFAULT_WEIRD_TOWER_MAX_CLIMB = 100;
+const DEFAULT_WEIRD_TOWER_MAX_CLIMB = 400;
 const LEGACY_ITEM_ID = 37007;
 const LEGACY_MIN_COLLECT_MS = 60_000;
 const LEGACY_FIRST_REWARD_MS = 300_000;
@@ -414,7 +414,7 @@ async function runClimbWeirdTower(client, token, task) {
     options,
     "weirdTowerMaxClimb",
     DEFAULT_WEIRD_TOWER_MAX_CLIMB,
-    { min: 1, max: 1000 },
+    { min: 1, max: DEFAULT_WEIRD_TOWER_MAX_CLIMB },
   );
   let count = 0;
   let failures = 0;
@@ -1920,9 +1920,9 @@ export const NATIVE_TASK_CATALOG = {
         key: "weirdTowerMaxClimb",
         label: "最多挑战次数",
         type: "number",
-        default: 100,
+        default: 400,
         min: 1,
-        max: 1000,
+        max: 400,
       },
     ],
   },

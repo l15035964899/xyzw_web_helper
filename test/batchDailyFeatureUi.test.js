@@ -100,3 +100,12 @@ test("monthly top-up UI marks month-end tasks and browser arena failures", () =>
   assert.match(tasksArena, /const safetyMaxFights = ARENA_TARGET/);
   assert.match(tasksArena, /reachedTarget \? "completed" : "failed"/);
 });
+
+test("weird tower quick actions are consolidated and capped at 400 climbs", () => {
+  assert.match(batchDaily, /v-model:value="weirdTowerMaxClimb"/);
+  assert.match(batchDaily, /:max="MAX_WEIRD_TOWER_MAX_CLIMB"/);
+  assert.match(batchDaily, /@click="batchUseAndMergeItems"/);
+  assert.doesNotMatch(batchDaily, /@click="batchUseItems"/);
+  assert.doesNotMatch(batchDaily, /@click="batchMergeItems"/);
+  assert.doesNotMatch(batchDaily, /@click="batchClaimFreeEnergy"/);
+});

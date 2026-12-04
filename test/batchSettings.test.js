@@ -42,6 +42,29 @@ test("task-specific options override NAS global settings", () => {
   assert.equal(task.options.boxCount, 5);
   assert.equal(task.options.boxType, 2003);
   assert.equal(task.options.legionId, 88);
+  assert.equal(task.options.weirdTowerMaxClimb, 400);
+});
+
+test("legacy weird tower limits migrate from 100 to the 400 maximum", () => {
+  assert.equal(
+    normalizeBatchSettings({ weirdTowerMaxClimb: 100 }).weirdTowerMaxClimb,
+    400,
+  );
+  assert.equal(
+    normalizeBatchSettings({ weirdTowerMaxClimb: 1000 }).weirdTowerMaxClimb,
+    400,
+  );
+  assert.equal(
+    normalizeBatchSettings({ weirdTowerMaxClimb: 250 }).weirdTowerMaxClimb,
+    250,
+  );
+  assert.equal(
+    applyBatchSettingsToTask(
+      { id: "task-a", options: { weirdTowerMaxClimb: 100 } },
+      { weirdTowerMaxClimb: 400 },
+    ).options.weirdTowerMaxClimb,
+    400,
+  );
 });
 
 test("an explicitly empty dream list remains disabled", () => {

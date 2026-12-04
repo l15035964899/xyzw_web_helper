@@ -534,6 +534,7 @@
                   class="weird-tower-count-input"
                   size="small"
                   :min="1"
+                  :max="MAX_WEIRD_TOWER_MAX_CLIMB"
                   :precision="0"
                   :show-button="false"
                   placeholder="次数"
@@ -561,39 +562,6 @@
                   "
                 >
                   一键怪异塔领取+使用+合成
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchUseItems"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isWeirdTowerActivityOpen
-                  "
-                >
-                  一键使用怪异塔道具
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchMergeItems"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isWeirdTowerActivityOpen
-                  "
-                >
-                  一键怪异塔合成
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchClaimFreeEnergy"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isWeirdTowerActivityOpen
-                  "
-                >
-                  一键领取怪异塔免费道具
                 </n-button>
               </n-space>
             </n-tab-pane>
@@ -2156,9 +2124,7 @@
                 <n-space align="center">
                   <n-tag size="small" type="info">
                     已选
-                    {{
-                      clubStoreAccountConfiguredCount(account.id)
-                    }}
+                    {{ clubStoreAccountConfiguredCount(account.id) }}
                     项
                   </n-tag>
                 </n-space>
@@ -2242,10 +2208,7 @@
                         <div class="club-store-config-main">
                           <n-checkbox
                             :checked="
-                              isClubStoreItemSelected(
-                                account.id,
-                                item.goodsId,
-                              )
+                              isClubStoreItemSelected(account.id, item.goodsId)
                             "
                             @update:checked="
                               (checked) =>
@@ -2260,17 +2223,11 @@
                           </n-checkbox>
                           <n-input-number
                             v-if="
-                              isClubStoreItemSelected(
-                                account.id,
-                                item.goodsId,
-                              )
+                              isClubStoreItemSelected(account.id, item.goodsId)
                             "
                             size="tiny"
                             :value="
-                              clubStoreTargetQuantity(
-                                account.id,
-                                item.goodsId,
-                              )
+                              clubStoreTargetQuantity(account.id, item.goodsId)
                             "
                             :min="1"
                             :max="item.limit"
@@ -2612,10 +2569,7 @@
               执行，按服务器当前周已购数量补差。
             </n-alert>
           </div>
-          <div
-            v-if="isClubStoreScheduledTask"
-            class="setting-item"
-          >
+          <div v-if="isClubStoreScheduledTask" class="setting-item">
             <div style="font-size: 12px; color: #86909c">
               月度商品和周商品必须分别创建定时任务，请通过页面顶部“俱乐部商店配置”统一配置全部服务器账号。
             </div>
@@ -3707,7 +3661,10 @@ import {
   syncLocalTokensToServer,
 } from "@/utils/serverTokenSync";
 import { sortScheduledTasks } from "@/utils/sortScheduledTasks";
-import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
+import {
+  DEFAULT_WEIRD_TOWER_MAX_CLIMB,
+  MAX_WEIRD_TOWER_MAX_CLIMB,
+} from "@/utils/towerClimbLimit.js";
 import { getWarGuessActivityState } from "@/utils/warGuessSchedule";
 import {
   CLUB_MONTHLY_STORE_IDS,
@@ -4542,9 +4499,9 @@ function clubStoreAccountConfiguredCount(accountId) {
 
 function clubStoreGroupSelectedCount(accountId, storeId) {
   const goodsIds = new Set(
-    CLUB_STORE_ITEMS.filter(
-      (item) => item.storeId === Number(storeId),
-    ).map((item) => item.goodsId),
+    CLUB_STORE_ITEMS.filter((item) => item.storeId === Number(storeId)).map(
+      (item) => item.goodsId,
+    ),
   );
   return (
     getClubStoreConfigProfile(accountId, false)?.items?.filter((item) =>
@@ -7386,15 +7343,8 @@ const tasksBottle = createTasksBottle(createTaskDeps());
 const { resetBottles, batchlingguanzi } = tasksBottle;
 
 const tasksTower = createTasksTower(createTaskDeps());
-const {
-  climbTower,
-  climbWeirdTower,
-  batchClaimFreeEnergy,
-  skinChallenge,
-  batchUseItems,
-  batchMergeItems,
-  batchUseAndMergeItems,
-} = tasksTower;
+const { climbTower, climbWeirdTower, skinChallenge, batchUseAndMergeItems } =
+  tasksTower;
 
 const tasksItem = createTasksItem(createTaskDeps());
 const {

@@ -1,4 +1,6 @@
-export const DEFAULT_WEIRD_TOWER_MAX_CLIMB = 100;
+export const DEFAULT_WEIRD_TOWER_MAX_CLIMB = 400;
+export const MAX_WEIRD_TOWER_MAX_CLIMB = 400;
+const LEGACY_WEIRD_TOWER_MAX_CLIMB = 100;
 
 export function normalizeWeirdTowerMaxClimb(
   value,
@@ -14,5 +16,12 @@ export function normalizeWeirdTowerMaxClimb(
 
   const integerValue = Math.trunc(numericValue);
 
-  return integerValue > 0 ? integerValue : fallback;
+  if (integerValue <= 0) {
+    return fallback;
+  }
+
+  const climb = Math.min(integerValue, MAX_WEIRD_TOWER_MAX_CLIMB);
+  return climb === LEGACY_WEIRD_TOWER_MAX_CLIMB
+    ? MAX_WEIRD_TOWER_MAX_CLIMB
+    : climb;
 }
