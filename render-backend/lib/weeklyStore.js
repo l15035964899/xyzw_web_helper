@@ -2,22 +2,61 @@ const WEEKLY_STORE_ACTIVITY_TYPE = 4;
 
 export const WEEKLY_STORE_PROTOCOLS = Object.freeze([
   {
+    key: "recruit",
     label: "招募周",
-    activityId: 6,
-    goods: Object.freeze({
-      activityId: 6,
-      goodsIndex: 0,
-      buyNum: 1,
-    }),
+    detectionActivityIds: Object.freeze([6]),
+    claims: Object.freeze([
+      Object.freeze({
+        activityId: 6,
+        label: "招募周限时商店",
+        goods: Object.freeze({
+          activityId: 6,
+          goodsIndex: 0,
+          buyNum: 1,
+        }),
+      }),
+    ]),
   },
   {
+    key: "box",
     label: "宝箱周",
-    activityId: 7,
-    goods: Object.freeze({
-      activityId: 7,
-      goodsIndex: 0,
-      buyNum: 1,
-    }),
+    detectionActivityIds: Object.freeze([7]),
+    claims: Object.freeze([
+      Object.freeze({
+        activityId: 7,
+        label: "宝箱周限时商店",
+        goods: Object.freeze({
+          activityId: 7,
+          goodsIndex: 0,
+          buyNum: 1,
+        }),
+      }),
+    ]),
+  },
+  {
+    key: "blackMarket",
+    label: "江湖黑市周",
+    detectionActivityIds: Object.freeze([9]),
+    claims: Object.freeze([
+      Object.freeze({
+        activityId: 9,
+        label: "江湖黑市",
+        goods: Object.freeze({
+          activityId: 9,
+          goodsIndex: 0,
+          buyNum: 1,
+        }),
+      }),
+      Object.freeze({
+        activityId: 5,
+        label: "金砖商店",
+        goods: Object.freeze({
+          activityId: 5,
+          goodsIndex: 0,
+          buyNum: 1,
+        }),
+      }),
+    ]),
   },
 ]);
 
@@ -54,45 +93,55 @@ function activityList(root) {
 /**
  * Detect the active weekly activity that has its own limited-time store.
  *
- * Both recruit week and box week use activity type 4, so the activity ID is
- * the stable discriminator. Add the black-market activity ID and goods payload
- * to WEEKLY_STORE_PROTOCOLS after that rotation has been captured.
+ * Weekly activity type 4 is shared by several stores, so the detection IDs and
+ * each claim activity ID are the stable discriminators.
  */
 export function detectWeeklyStoreState(response) {
   const root = activityRoot(response);
   const activities = activityList(root);
-  const config = WEEKLY_STORE_PROTOCOLS.find((candidate) =>
-    activities.some(
-      (activity) => Number(activity?.id) === candidate.activityId,
+  const weeklyProtocol = WEEKLY_STORE_PROTOCOLS.find((candidate) =>
+    candidate.detectionActivityIds.some((activityId) =>
+      activities.some((activity) => Number(activity?.id) === activityId),
     ),
   );
 
-  if (!config) {
+  if (!weeklyProtocol) {
     return {
       supported: false,
       active: false,
       complete: false,
       label: "",
-      goods: null,
+      claims: [],
     };
   }
 
-  const activity = activities.find(
-    (candidate) => Number(candidate?.id) === config.activityId,
-  );
-  const storeInfo = collectionValue(
-    collectionValue(root, "myStoreInfo"),
-    config.activityId,
-  );
-  const goodsState = collectionValue(storeInfo, "complete");
-  const complete =
-    Number(collectionValue(goodsState, config.goods.goodsIndex) || 0) > 0;
+  const claims = weeklyProtocol.claims.map((claim) => {
+    const activity = activities.find(
+      (candidate) => Number(candidate?.id) === claim.activityId,
+    );
+    const storeInfo = collectionValue(
+      collectionValue(root, "myStoreInfo"),
+      claim.activityId,
+    );
+    const goodsState = collectionValue(storeInfo, "complete");
+    return {
+      activityId: claim.activityId,
+      label: claim.label,
+      goods: { ...claim.goods },
+      present: Boolean(activity),
+      active: Number(activity?.type) === WEEKLY_STORE_ACTIVITY_TYPE,
+      complete:
+        Number(collectionValue(goodsState, claim.goods.goodsIndex) || 0) > 0,
+    };
+  });
+  const activeClaims = claims.filter((claim) => claim.active);
 
   return {
     supported: true,
-    active: Number(activity?.type) === WEEKLY_STORE_ACTIVITY_TYPE,
-    complete,
-    label: config.label,
-    goods: { ...config.goods },
+    active: activeClaims.length > 0,
+    complete:
+      activeClaims.length > 0 && activeClaims.every((claim) => claim.complete),
+    label: weeklyProtocol.label,
+    claims,
   };
 }

@@ -501,7 +501,7 @@ test("weekly gift task uses the recruit-week free-goods parameters", async () =>
     },
   ]);
   assert.equal(results[0].success, true);
-  assert.match(results[0].message, /招募周限时商店奖励领取完成/);
+  assert.match(results[0].message, /招募周免费礼包.*招募周限时商店/);
 });
 
 test("weekly gift task treats an already-claimed recruit gift as a successful skip", async () => {
@@ -595,7 +595,120 @@ test("weekly gift task reads box-week state from decoded Map fields", async () =
     },
   ]);
   assert.equal(results[0].success, true);
-  assert.match(results[0].message, /宝箱周限时商店奖励领取完成/);
+  assert.match(results[0].message, /宝箱周免费礼包.*宝箱周限时商店/);
+});
+
+test("weekly gift task claims both black-market free gifts", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "activity_get") {
+        return {
+          _data: {
+            activity: {
+              activity: [
+                { id: 11, type: 12, name: "金砖达标" },
+                { id: 9, type: 4, name: "江湖黑市" },
+                { id: 5, type: 4, name: "金砖商店" },
+              ],
+              myStoreInfo: new Map([
+                [9, { complete: new Map([[0, 0]]) }],
+                [5, { complete: new Map([[0, 0]]) }],
+              ]),
+            },
+          },
+        };
+      }
+      return {};
+    },
+  };
+
+  const results = await runNativeBatchTask("activity_buystoregoods", client, {
+    token: token(),
+    task: { options: {} },
+  });
+
+  assert.deepEqual(calls, [
+    { cmd: "activity_get", params: {} },
+    {
+      cmd: "activity_buystoregoods",
+      params: { activityId: 9, goodsIndex: 0, buyNum: 1 },
+    },
+    {
+      cmd: "activity_buystoregoods",
+      params: { activityId: 5, goodsIndex: 0, buyNum: 1 },
+    },
+  ]);
+  assert.equal(results[0].success, true);
+  assert.match(results[0].message, /已领取：江湖黑市、金砖商店/);
+});
+
+test("weekly gift task claims only the remaining black-market gift", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "activity_get") {
+        return {
+          activity: {
+            activity: [
+              { id: 9, type: 4, name: "江湖黑市" },
+              { id: 5, type: 4, name: "金砖商店" },
+            ],
+            myStoreInfo: {
+              9: { complete: { 0: 1 } },
+              5: { complete: { 0: 0 } },
+            },
+          },
+        };
+      }
+      return {};
+    },
+  };
+
+  const results = await runNativeBatchTask("activity_buystoregoods", client, {
+    token: token(),
+    task: { options: {} },
+  });
+
+  assert.deepEqual(calls, [
+    { cmd: "activity_get", params: {} },
+    {
+      cmd: "activity_buystoregoods",
+      params: { activityId: 5, goodsIndex: 0, buyNum: 1 },
+    },
+  ]);
+  assert.match(results[0].message, /已领取：金砖商店/);
+  assert.match(results[0].message, /已跳过：江湖黑市/);
+});
+
+test("gold store alone does not identify black-market week", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "activity_get") {
+        return {
+          activity: {
+            activity: [{ id: 5, type: 4, name: "金砖商店" }],
+            myStoreInfo: { 5: { complete: { 0: 0 } } },
+          },
+        };
+      }
+      throw new Error("activity_buystoregoods should not be sent");
+    },
+  };
+
+  const results = await runNativeBatchTask("activity_buystoregoods", client, {
+    token: token(),
+    task: { options: {} },
+  });
+
+  assert.equal(results[0].success, true);
+  assert.equal(results[0].status, "info");
+  assert.match(results[0].message, /尚未配置/);
+  assert.deepEqual(calls, [{ cmd: "activity_get", params: {} }]);
 });
 
 test("weekly gift task skips a weekly store without a captured protocol", async () => {

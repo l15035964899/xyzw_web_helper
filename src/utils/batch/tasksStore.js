@@ -652,8 +652,8 @@ export function createTasksStore(deps) {
   };
 
   /**
-   * 领取当前周常“周活动 -> 限时商店”的第一个免费项。
-   * 招募周、宝箱周已配置；江湖黑市周需抓包后补充协议。
+   * 领取当前周常商店中的免费项。
+   * 江湖黑市周包含江湖黑市和金砖商店两个免费礼包。
    */
   const activity_buystoregoods = async () => {
     if (selectedTokens.value.length === 0) return;
@@ -711,35 +711,54 @@ export function createTasksStore(deps) {
           tokenStatus.value[tokenId] = "completed";
           return;
         }
-        if (weeklyState.complete) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} ${weeklyState.label}限时商店本周已领取`,
-            type: "info",
-          });
-          tokenStatus.value[tokenId] = "completed";
-          return;
+        const activeClaims = weeklyState.claims.filter((claim) => claim.active);
+        let claimedCount = 0;
+
+        for (const claim of activeClaims) {
+          if (claim.complete) {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} ${claim.label}免费礼包本周已领取`,
+              type: "info",
+            });
+            continue;
+          }
+
+          try {
+            await tokenStore.sendMessageWithPromise(
+              tokenId,
+              "activity_buystoregoods",
+              claim.goods,
+              5000,
+            );
+            claimedCount += 1;
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} ${claim.label}免费礼包领取完成`,
+              type: "success",
+            });
+          } catch (error) {
+            const errorText = String(error?.message || error);
+            if (/1100010|12000116|1000020|700020|7900023/.test(errorText)) {
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `${token.name} ${claim.label}免费礼包本周已领取`,
+                type: "warning",
+              });
+              continue;
+            }
+            throw error;
+          }
         }
 
+        if (claimedCount > 0) await sleep(delayConfig.action);
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `${token.name} 发送${weeklyState.label}免费礼包领取请求...`,
-          type: "info",
-        });
-
-        await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "activity_buystoregoods",
-          weeklyState.goods,
-          5000,
-        );
-
-        await sleep(delayConfig.action);
-
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} ${weeklyState.label}限时商店领取完成`,
-          type: "success",
+          message:
+            claimedCount > 0
+              ? `${token.name} ${weeklyState.label}免费礼包处理完成`
+              : `${token.name} ${weeklyState.label}免费礼包本周已全部领取`,
+          type: claimedCount > 0 ? "success" : "info",
         });
         tokenStatus.value[tokenId] = "completed";
       } catch (error) {

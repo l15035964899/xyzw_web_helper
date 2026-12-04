@@ -2133,7 +2133,7 @@ export const NATIVE_TASK_CATALOG = {
     name: "领取周常免费礼包",
     group: "daily",
     description:
-      "自动识别招募周或宝箱周，领取限时商店的第一个免费礼包；其他周常轮换需补充协议",
+      "自动识别招募周、宝箱周和江湖黑市周，领取已配置商店中的免费礼包",
   },
   batchLegacyClaim: {
     name: "批量领取功法残卷",
@@ -2378,53 +2378,56 @@ export async function runNativeBatchTask(key, client, context) {
           },
         ];
       }
-      if (weeklyState.complete) {
+      const activeClaims = weeklyState.claims.filter((claim) => claim.active);
+      const claimedLabels = [];
+      const alreadyClaimedLabels = activeClaims
+        .filter((claim) => claim.complete)
+        .map((claim) => claim.label);
+      const serverAlreadyClaimedLabels = [];
+
+      for (const claim of activeClaims.filter((item) => !item.complete)) {
+        try {
+          await client.sendWithPromise(
+            "activity_buystoregoods",
+            claim.goods,
+            5000,
+          );
+          claimedLabels.push(claim.label);
+        } catch (error) {
+          const errorText = String(error.message);
+          if (/1100010|12000116|1000020|700020|7900023/.test(errorText)) {
+            alreadyClaimedLabels.push(claim.label);
+            serverAlreadyClaimedLabels.push(claim.label);
+            continue;
+          }
+          throw error;
+        }
+      }
+
+      if (claimedLabels.length === 0 && alreadyClaimedLabels.length > 0) {
         return [
           {
             cmd: key,
             success: true,
-            status: "info",
-            message: `${weeklyState.label}限时商店本周已经领取`,
+            status: serverAlreadyClaimedLabels.length > 0 ? "warning" : "info",
+            message: `${weeklyState.label}免费礼包本周已经领取`,
           },
         ];
       }
-      try {
-        await client.sendWithPromise(
-          "activity_buystoregoods",
-          weeklyState.goods,
-          5000,
-        );
-        return [
-          {
-            cmd: key,
-            success: true,
-            message: `${weeklyState.label}限时商店奖励领取完成`,
-          },
-        ];
-      } catch (error) {
-        const errorText = String(error.message);
-        if (/1100010/.test(errorText)) {
-          return [
-            {
-              cmd: key,
-              success: true,
-              status: "warning",
-              message: `${weeklyState?.label || "周常"}限时商店本周已经领取`,
-            },
-          ];
-        }
-        if (/12000116|1000020|700020|7900023/.test(errorText)) {
-          return [
-            {
-              cmd: key,
-              success: true,
-              status: "warning",
-              message: `${weeklyState?.label || "周常"}限时商店本周已经领取`,
-            },
-          ];
-        }
-        throw error;
+      const messageParts = [];
+      if (claimedLabels.length > 0) {
+        messageParts.push(`已领取：${claimedLabels.join("、")}`);
       }
+      if (alreadyClaimedLabels.length > 0) {
+        messageParts.push(`已跳过：${alreadyClaimedLabels.join("、")}`);
+      }
+      return [
+        {
+          cmd: key,
+          success: true,
+          message: `${weeklyState.label}免费礼包：${messageParts.join("；")}`,
+        },
+      ];
     }
     case "batchLegacyClaim": {
       const result = await claimLegacyHangUp(client, {
