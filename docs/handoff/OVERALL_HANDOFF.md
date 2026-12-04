@@ -1,13 +1,13 @@
 # XYZW 服务器自动化整体交接方案
 
-> 更新时间：2026-12-03 CST
+> 更新时间：2026-12-04 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 本次功能提交：`778403e`
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:778403e-nightmare-lottery-r2`
+> 本次功能基线：`38c2c74`（包含尚未提交的工作区修改）
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:38c2c74-black-market-weekly-20261204-r1`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
 > 镜像说明：当前镜像包含俱乐部商店月度/周度任务、Token 稳定角色去重、服务器 BIN
-> 首次连接自动恢复和十殿自动领取铃铛/寻宝；
+> 首次连接自动恢复、十殿自动领取铃铛/寻宝和江湖黑市周双免费礼包；
 > 后续服务器迁移应使用对应提交重新构建不可变镜像。
 
 ## 0. 文档定位
@@ -25,20 +25,20 @@
 
 ## 1. 当前状态快照
 
-| 项目 | 2026-12-03 状态 |
+| 项目 | 2026-12-04 状态 |
 | --- | --- |
 | 服务器 | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:778403e-nightmare-lottery-r2` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:38c2c74-black-market-weekly-20261204-r1` |
 | 存储 | `STORE_MODE=local` |
-| 健康接口 | `status=ok`、`activeCrons=12` |
+| 健康接口 | `status=ok`、`activeCrons=13` |
 | 服务器账号 | 12 个，全部启用 |
 | 角色身份 | 12/12 已验证，0 个身份错误 |
-| 服务器任务 | 共 14 个任务，启用 12 个；以 `/api/tasks` 实时数据为准 |
+| 服务器任务 | 共 14 个任务，启用 13 个；以 `/api/tasks` 实时数据为准 |
 | 十殿任务 | 没有运行中的队伍 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
 | 服务器推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
-| Web/服务端测试 | 419 项串行测试通过 |
+| Web/服务端测试 | 425 项串行测试通过 |
 | 桌面端测试 | 18 项通过 |
 | 桌面端版本 | `2.1.3` |
 | 服务器迁移 | 可行性评估完成；当前仍运行在服务器，等待服务器环境确认 |
@@ -83,7 +83,8 @@ origin/main = cf45acf
 | --- | --- | --- |
 | 自动十殿 | [auto-nightmare.md](requirements/auto-nightmare.md) | 自动挑战、阵容恢复和挑战后寻宝均已实现 |
 | 十殿自动寻宝 | [nightmare-auto-lottery.md](requirements/nightmare-auto-lottery.md) | 已抓包、实机验证并接入挑战结束与独立定时任务 |
-| 周常礼包与日志 | [weekly-gifts-and-logs.md](requirements/weekly-gifts-and-logs.md) | 招募周、宝箱周完成，江湖黑市周待抓包 |
+| 周常礼包与日志 | [weekly-gifts-and-logs.md](requirements/weekly-gifts-and-logs.md) | 招募周、宝箱周、江湖黑市周双免费礼包均已完成并部署 |
+| 周常状态与怪异塔调度 | [weekly-activity-scheduler.md](requirements/weekly-activity-scheduler.md) | 方案已确认，待实现服务器周常门禁和面板状态 |
 | 服务器调度与任务运行 | [nas-batch-runtime.md](requirements/nas-batch-runtime.md) | 已实现 |
 | 角色身份与 Token | [role-identity-and-token.md](requirements/role-identity-and-token.md) | 已实现并在线验证 |
 | 桌面端、浏览器与 BIN | [desktop-client-and-bin.md](requirements/desktop-client-and-bin.md) | 已实现服务器 BIN 临时读取 |
@@ -331,7 +332,7 @@ GET /api/tasks/runtime
 4. `nightmareRunner.js` 较大，新增复杂逻辑前先补测试。
 5. 服务器镜像是本地导入，不一定已上传 GHCR。
 6. 游戏活动规则和错误码可能变化，以实机返回为准。
-7. 周常限时商店只剩江湖黑市周待抓包补充。
+7. 周常商店已覆盖招募周、宝箱周和江湖黑市周；后续活动轮换仍需重新抓包确认。
 8. Fork 上仍存在历史分支 `codex/v3-refactor`，本次未删除。
 9. 共享主力序列已完成自动测试和单队真机验证，多队跨周仍需实机演练。
 10. 服务器推图已经支持自动恢复，但仍需持续观察长时间运行和未知业务码。
@@ -343,6 +344,9 @@ GET /api/tasks/runtime
 15. 未重新保存的旧俱乐部任务仍会兼容回退固定三项；编辑并保存任务后会切换为
     `clubStoreProfilesRequired=true`。新增账号在使用显式模式前不能自动继承
     8/9/205。
+16. 周常状态目前仍部分依赖前端硬编码锚点；服务器尚未对爬塔和收尾窗口执行统一门禁。
+    设计见 `requirements/weekly-activity-scheduler.md`，实现前不能把怪异塔定时任务
+    视为已完成周常适配。
 
 ## 12. 最终检查清单
 

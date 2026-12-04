@@ -8,6 +8,7 @@
 | [auto-nightmare.md](auto-nightmare.md) | 自动十殿、共享主力序列、跨周、可选层符咒和阵容恢复 |
 | [nightmare-auto-lottery.md](nightmare-auto-lottery.md) | 十殿铃铛领取、免费寻宝、每 5 次奖励和结果重查 |
 | [weekly-gifts-and-logs.md](weekly-gifts-and-logs.md) | 十殿礼包、周常免费礼包、错误码和日志时间 |
+| [weekly-activity-scheduler.md](weekly-activity-scheduler.md) | 三周轮换状态、活动间歇、怪异塔 4 小时爬塔/2 小时收尾调度 |
 | [nas-batch-runtime.md](nas-batch-runtime.md) | 服务器 Cron、账号锁、租约、推图会话协调和持久化 |
 | [role-identity-and-token.md](role-identity-and-token.md) | 角色身份校验、BIN 续期和防串号 |
 | [desktop-client-and-bin.md](desktop-client-and-bin.md) | Electron、浏览器认证会话和临时 BIN 通道 |

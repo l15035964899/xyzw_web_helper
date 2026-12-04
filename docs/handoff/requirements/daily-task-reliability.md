@@ -1,6 +1,6 @@
 # 日常任务可靠性设计
 
-> 状态：已完成主要修复；竞技场清票已接入浏览器和服务器定时任务
+> 状态：已完成主要修复；竞技场清票和怪异塔批量入口已接入服务器定时任务
 > 清票实现提交：`3e40df5`
 > 目标：按服务器实际状态补差，不重复消耗资源
 
@@ -127,6 +127,42 @@ fight_startlevel
 - 无论单场胜负或普通战斗异常都继续下一场；连接级错误和停止请求仍会中止。
 - 结束后恢复执行前的竞技场阵容。
 - 非开放时间跳过属于正常业务状态，不触发失败重试。
+
+## 6.2 怪异塔
+
+- 服务器定时任务、批量页面和单账号怪异塔页面统一默认最多挑战 `400` 次，
+  输入和服务器执行参数都不能超过 `400`。
+- 旧配置中的默认值 `100` 在读取任务设置时自动迁移到 `400`。
+- 批量页面怪异塔页签只保留“一键爬怪异塔”和
+  “一键怪异塔领取+使用+合成”两个操作入口。
+- 聚合入口已覆盖领取免费道具、使用钥匙、合成和领取累计奖励，
+  不再单独展示“使用道具”“合成”“领取免费道具”三个按钮。
+- 怪异塔只在江湖黑市周开放，但服务器尚未统一读取周常状态。
+- 正式门禁应区分爬塔窗口和周五上午收尾窗口：爬塔禁止，领取钥匙和合成仍允许。
+- 爬塔计划为每 4 小时执行一次，领取/使用/合成计划为每 2 小时执行一次；
+  两者都先由服务器周常状态放行，不把三周周期写入 Cron。
+
+完整方案见
+[weekly-activity-scheduler.md](weekly-activity-scheduler.md)。
+
+代码：
+
+```text
+src/utils/towerClimbLimit.js
+src/views/BatchDailyTasks.vue
+src/components/Tower/WeirdTowerStatus.vue
+render-backend/lib/batchSettings.js
+render-backend/lib/nativeBatchTasks.js
+```
+
+验证：
+
+```text
+test/towerClimbLimit.test.js
+test/batchSettings.test.js
+test/batchDailyFeatureUi.test.js
+test/nativeBatchTasks.test.js
+```
 
 ## 7. 可预期跳过
 

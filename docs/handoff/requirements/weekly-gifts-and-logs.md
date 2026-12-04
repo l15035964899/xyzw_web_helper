@@ -1,15 +1,15 @@
 # 周常礼包与日志设计文档
 
-> 状态：招募周、宝箱周已实现并部署；江湖黑市周待抓包补充
+> 状态：招募周、宝箱周、江湖黑市周已实现并部署
 > 来源会话：“6.周常礼包领取优化”
 
 部署验证：
 
-- 实现提交：`935ca63`
-- 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:778403e-nightmare-lottery-r2`
-- 功能部署日期：2026-11-27。
+- 本次代码基线：`38c2c74`（含当前未提交工作区修改）
+- 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:38c2c74-black-market-weekly-20261204-r1`
+- 功能部署日期：2026-12-04。
 - 线上按钮已改为“领取周常免费礼包”。
-- `安安-0-101336362` 在线上识别为宝箱周，已领取状态识别正常，没有重复发送领取请求。
+- `安安-0-101336362` 在线上识别为江湖黑市周，并分别识别江湖黑市、金砖商店两个免费礼包均已领取，没有重复发送领取请求。
 
 ## 1. 功能范围
 
@@ -62,6 +62,10 @@ activity_claimrolluppack
 任务先发送 `activity_get`，按当前活动列表中的限时商店活动 ID 判断周常类型。
 活动类型 `4` 同时用于招募周和宝箱周，不能单独作为招募周判断条件。
 
+服务器为怪异塔和面板提供的三周轮换状态属于独立运行态设计，见
+[weekly-activity-scheduler.md](weekly-activity-scheduler.md)。该状态不能替代
+周常礼包任务中的 `activity_get` 实时校验。
+
 已抓取协议：
 
 ```text
@@ -72,13 +76,23 @@ activity_buystoregoods
 // 宝箱周
 activity_buystoregoods
 {"activityId":7,"goodsIndex":0,"buyNum":1}
+
+// 江湖黑市周：江湖黑市
+activity_buystoregoods
+{"activityId":9,"goodsIndex":0,"buyNum":1}
+
+// 江湖黑市周：金砖商店
+activity_buystoregoods
+{"activityId":5,"goodsIndex":0,"buyNum":1}
 ```
 
 当前识别规则：
 
 - `activityId = 6`：招募周。
 - `activityId = 7`：宝箱周。
-- 两项活动类型均为 `type = 4`。
+- `activityId = 9`：江湖黑市周，使用它作为黑市周识别标志。
+- `activityId = 5`：金砖商店，只在 `activityId = 9` 同时存在时作为黑市周第二个免费礼包处理。
+- 以上商店活动类型均为 `type = 4`，不能只靠类型区分。
 - 读取 `myStoreInfo[activityId].complete[goodsIndex]`，值大于 `0` 表示本周已领取。
 - 线上解码结果中的 `myStoreInfo`、`complete` 可能是 `Map`，前端和服务器后端均兼容 `Map` 与普通对象。
 
@@ -87,6 +101,7 @@ activity_buystoregoods
 - 只对已抓包的活动 ID 发送购买请求。
 - 未知周常不会猜测参数，也不会购买其他周商品。
 - 只有当前活动未领取时才发送 `activity_buystoregoods`。
+- 同一周存在多个免费礼包时逐个处理；已经领取的会跳过，不影响另一个未领取礼包。
 
 宝箱周实测：
 
@@ -97,6 +112,16 @@ activity_buystoregoods
 - 本次未出现错误码。
 
 `1100010`、`12000116`、`1000020`、`700020`、`7900023` 在该场景均按“可能已领取”处理并记录 warning。
+
+江湖黑市周实测（2026-12-04）：
+
+- `activityId = 9`，名称“江湖黑市”，类型 `4`。
+- 江湖黑市免费礼包为 `goodsIndex = 0`，奖励金砖 ×500。
+- `activityId = 5`，名称“金砖商店”，类型 `4`。
+- 金砖商店 `goodsList` 共 6 项，只有索引 `0` 的“金砖回馈”价格为 `0`、限购 `1`，奖励金砖 ×200；索引 `1～5` 均为付费礼包。
+- 领取后 `myStoreInfo[9].complete[0] = 1`、`myStoreInfo[5].complete[0] = 1`。
+- 测试账号 `安安-0-101336362` 两项领取均成功。
+- 如果活动列表只有 `activityId = 5` 而没有 `activityId = 9`，不得推断为黑市周。
 
 ## 4. 当前任务
 
@@ -143,18 +168,6 @@ MM-DD HH:mm:ss
 需要精确跨天历史时应读取 `created_at`。
 
 ## 7. 未完成事项
-
-### 江湖黑市周
-
-下周轮换到江湖黑市周后，需要抓取：
-
-- 限时商店活动 ID。
-- 免费商品索引。
-- 领取请求参数。
-- 成功响应、状态字段和错误码。
-
-抓包完成后，将对应协议加入 `render-backend/lib/weeklyStore.js` 的
-`WEEKLY_STORE_PROTOCOLS` 即可，无需修改任务主流程。
 
 ### `1100010` 范围
 
