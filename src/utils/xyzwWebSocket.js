@@ -371,6 +371,8 @@ export function registerDefaultCommands(reg) {
     .register("warguess_getrank")
     .register("warguess_startguess")
     .register("warguess_getguesscoinreward")
+    .register("warguess_getguessinfo")
+    .register("warguess_guessclaim")
     .register("legion_payloadsignup") // 蟠桃报名
 
     // 珍宝阁相关
@@ -1200,10 +1202,9 @@ export class XyzwWebSocketClient {
       legion_getarearankresp: "legion_getarearank",
       legionwar_getgoldmonthwarrankresp: "legionwar_getgoldmonthwarrank",
       nightmare_getroleinforesp: "nightmare_getroleinfo",
-          nightmare_claimweekrewardresp: "nightmare_claimweekreward",
-          nightmare_clickturntableresp: "nightmare_clickturntable",
-          nightmare_claimturnrewardtimesresp:
-            "nightmare_claimturnrewardtimes",
+      nightmare_claimweekrewardresp: "nightmare_claimweekreward",
+      nightmare_clickturntableresp: "nightmare_clickturntable",
+      nightmare_claimturnrewardtimesresp: "nightmare_claimturnrewardtimes",
       fight_startlevelresp: "fight_startlevel",
       fight_calcleveltimeresp: "fight_calcleveltime",
       fight_levelresp: "fight_level",
@@ -1262,6 +1263,8 @@ export class XyzwWebSocketClient {
       warguess_getrankresp: "warguess_getrank",
       warguess_startguessresp: "warguess_startguess",
       warguess_getguesscoinrewardresp: "warguess_getguesscoinreward",
+      warguess_getguessinforesp: "warguess_getguessinfo",
+      warguess_guessclaimresp: "warguess_guessclaim",
       league_getbattlefieldresp: "league_getbattlefield",
       league_getgroupopponentresp: "league_getgroupopponent",
       legion_applyjoinresp: "legion_applyjoin",

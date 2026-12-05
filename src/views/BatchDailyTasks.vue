@@ -704,12 +704,12 @@
                 <n-button
                   size="small"
                   @click="openWarGuessModal"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isWarGuessActivityOpen
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  :title="
+                    isWarGuessActivityOpen
+                      ? ''
+                      : `${warGuessActivityTip}；仍可领取上期助威奖励`
                   "
-                  :title="isWarGuessActivityOpen ? '' : warGuessActivityTip"
                 >
                   月赛助威
                 </n-button>
@@ -3065,9 +3065,20 @@
             <n-button
               type="primary"
               @click="handleWarGuessCheer"
-              :disabled="!selectedWarGuessLegionId || isRunning"
+              :disabled="
+                !selectedWarGuessLegionId ||
+                isRunning ||
+                !isWarGuessActivityOpen
+              "
             >
               助威
+            </n-button>
+            <n-button
+              type="success"
+              @click="handleWarGuessClaimRewards"
+              :disabled="selectedTokens.length === 0 || isRunning"
+            >
+              领取月赛奖励
             </n-button>
             <n-button @click="fetchWarGuessRank" :loading="warGuessLoading">
               刷新数据
@@ -3905,8 +3916,8 @@ const openWarGuessModal = () => {
   selectedWarGuessLegionId.value = null;
   warGuessList.value = [];
 
-  // Auto fetch if tokens selected
-  if (selectedTokens.value.length > 0) {
+  // Rank data is only available while the current cheering window is open.
+  if (selectedTokens.value.length > 0 && isWarGuessActivityOpen.value) {
     fetchWarGuessRank();
   }
 };
@@ -3981,6 +3992,10 @@ const handleWarGuessCheer = async () => {
   showWarGuessModal.value = false;
   // Call the batch function
   await batchWarGuessCheer(selectedWarGuessLegionId.value, warGuessCoin.value);
+};
+
+const handleWarGuessClaimRewards = async () => {
+  await batchWarGuessClaimRewards();
 };
 
 // ======================
@@ -4715,6 +4730,7 @@ const taskGroupDefinitions = [
       "batchCampChallenge",
       "batchCampChallengePet",
       "batchCampClaimTasks",
+      "warGuessClaimRewards",
       "store_syncpurchaseconfig",
       "store_purchase",
       "collection_claimfreereward",
@@ -7320,6 +7336,7 @@ const {
   batchclubsign,
   batchApplyLegion,
   batchWarGuessCheer,
+  batchWarGuessClaimRewards,
   queryLegionById,
 } = tasksHangUp;
 

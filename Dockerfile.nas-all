@@ -29,6 +29,7 @@ RUN npm ci --omit=dev
 
 COPY render-backend/ ./
 COPY src/utils/weeklyActivity.js /src/utils/weeklyActivity.js
+COPY src/utils/warGuessRewards.js /src/utils/warGuessRewards.js
 COPY --from=frontend /src/dist ./public
 
 RUN mkdir -p /data

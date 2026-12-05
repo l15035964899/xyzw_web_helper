@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { claimWarGuessRewards } from "../../src/utils/warGuessRewards.js";
 import {
   CLUB_MONTHLY_STORE_TARGETS,
   purchaseClubStoreItems,
@@ -1545,6 +1546,18 @@ async function runUseAndMergeWeirdTowerItems(
   };
 }
 
+async function runWarGuessClaimRewards(client) {
+  const result = await claimWarGuessRewards((cmd, params, timeout) =>
+    client.sendWithPromise(cmd, params, timeout),
+  );
+  return [
+    {
+      cmd: "warGuessClaimRewards",
+      ...result,
+    },
+  ];
+}
+
 async function runSkinChallenge(client, token, task) {
   const { send } = createRunner(client, token, task);
   const date = new Date();
@@ -2182,6 +2195,11 @@ export const NATIVE_TASK_CATALOG = {
     name: "领取营地任务奖励",
     group: "daily",
   },
+  warGuessClaimRewards: {
+    name: "月赛助威领奖",
+    group: "daily",
+    description: "领取上期月赛助威达到名次后尚未领取的助威奖励",
+  },
   batchApplyLegion: {
     name: "批量申请俱乐部",
     group: "daily",
@@ -2424,6 +2442,8 @@ export async function runNativeBatchTask(key, client, context) {
       return [await runCampChallenge(client, token, task, { pet: true })];
     case "batchCampClaimTasks":
       return [await runCampTaskClaims(client, token, task)];
+    case "warGuessClaimRewards":
+      return runWarGuessClaimRewards(client);
     case "batchApplyLegion":
       return [await runApplyLegion(client, token, task)];
     case "batcharenafight":

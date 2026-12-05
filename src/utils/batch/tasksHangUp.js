@@ -3,6 +3,7 @@
  * 包含: claimHangUpRewards, batchAddHangUpTime, batchStudy, batchclubsign
  */
 import { fillHangUpTime, runWithDailyTaskLock } from "@/utils/dailyTaskState";
+import { claimWarGuessRewards } from "../warGuessRewards";
 
 /**
  * 创建挂机、答题、签到类任务执行器
@@ -684,6 +685,69 @@ export function createTasksHangUp(deps) {
     message.success("批量助威结束");
   };
 
+  /**
+   * Claim every pending monthly war cheering reward for selected accounts.
+   */
+  const batchWarGuessClaimRewards = async () => {
+    if (selectedTokens.value.length === 0) {
+      message.warning("请先选择账号");
+      return;
+    }
+
+    isRunning.value = true;
+    shouldStop.value = false;
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((entry) => entry.id === tokenId);
+      try {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `=== 开始领取月赛助威奖励: ${token.name} ===`,
+          type: "info",
+        });
+        await ensureConnection(tokenId);
+        const result = await claimWarGuessRewards((cmd, params, timeout) =>
+          tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout),
+        );
+        tokenStatus.value[tokenId] = result.success ? "completed" : "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name}: ${result.message}`,
+          type: result.success
+            ? result.status === "warning"
+              ? "warning"
+              : "success"
+            : "warning",
+        });
+      } catch (error) {
+        tokenStatus.value[tokenId] = "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} 月赛助威领奖失败: ${error.message || "未知错误"}`,
+          type: "error",
+        });
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} 连接已关闭`,
+          type: "info",
+        });
+      }
+    });
+
+    await Promise.all(taskPromises);
+    isRunning.value = false;
+    currentRunningTokenId.value = null;
+    message.success("月赛助威领奖结束");
+  };
+
   return {
     claimHangUpRewards,
     batchAddHangUpTime,
@@ -691,6 +755,7 @@ export function createTasksHangUp(deps) {
     batchclubsign,
     batchApplyLegion,
     batchWarGuessCheer,
+    batchWarGuessClaimRewards,
     queryLegionById,
   };
 }

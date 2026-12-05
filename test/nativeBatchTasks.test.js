@@ -446,6 +446,51 @@ test("already-completed club sign-in is treated as a successful skip", async () 
   assert.match(results[0].message, /已经签到/);
 });
 
+test("scheduled monthly cheering reward task claims and verifies rewards", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "warguess_getguessinfo" && calls.length === 1) {
+        return {
+          guessLegionList: [
+            {
+              id: 326051,
+              guessId: 1795929946,
+              state: 2,
+            },
+          ],
+        };
+      }
+      if (cmd === "warguess_guessclaim") {
+        return {
+          reward: [{ type: 3, itemId: 2101, value: 100 }],
+        };
+      }
+      return {
+        guessLegionList: [
+          {
+            id: 326051,
+            guessId: 1795929946,
+            state: 3,
+          },
+        ],
+      };
+    },
+  };
+
+  const results = await runNativeBatchTask("warGuessClaimRewards", client, {
+    token: token(),
+    task: { options: {} },
+  });
+  assert.deepEqual(calls[1], {
+    cmd: "warguess_guessclaim",
+    params: { guessId: 1795929946, legionId: 326051 },
+  });
+  assert.equal(results[0].success, true);
+  assert.match(results[0].message, /领取完成 1 项/);
+});
+
 test("ten-day gift task uses the captured free-pack command", async () => {
   const calls = [];
   const client = {

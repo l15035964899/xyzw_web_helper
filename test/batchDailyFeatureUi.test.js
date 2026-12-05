@@ -140,6 +140,14 @@ test("batch daily displays the server weekly state and gates tower actions separ
   );
 });
 
+test("monthly cheering modal exposes reward claiming and scheduled task choice", () => {
+  assert.match(batchDaily, /@click="handleWarGuessClaimRewards"/);
+  assert.match(batchDaily, /领取月赛奖励/);
+  assert.match(batchDaily, /仍可领取上期助威奖励/);
+  assert.match(batchConstants, /月赛助威领奖/);
+  assert.match(batchConstants, /warGuessClaimRewards/);
+});
+
 test("task picker removes duplicate weird-tower sub-actions", () => {
   assert.doesNotMatch(batchDaily, /"batchUseItems"/);
   assert.doesNotMatch(batchDaily, /"batchMergeItems"/);
