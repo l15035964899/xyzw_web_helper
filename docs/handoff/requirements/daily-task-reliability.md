@@ -1,6 +1,7 @@
 # 日常任务可靠性设计
 
 > 状态：已完成主要修复；竞技场清票和怪异塔批量入口已接入服务器定时任务
+> 交接同步：2026-12-05 CST
 > 清票实现提交：`3e40df5`
 > 目标：按服务器实际状态补差，不重复消耗资源
 
@@ -137,10 +138,12 @@ fight_startlevel
   “一键怪异塔领取+使用+合成”两个操作入口。
 - 聚合入口已覆盖领取免费道具、使用钥匙、合成和领取累计奖励，
   不再单独展示“使用道具”“合成”“领取免费道具”三个按钮。
-- 怪异塔只在江湖黑市周开放，但服务器尚未统一读取周常状态。
-- 正式门禁应区分爬塔窗口和周五上午收尾窗口：爬塔禁止，领取钥匙和合成仍允许。
-- 爬塔计划为每 4 小时执行一次，领取/使用/合成计划为每 2 小时执行一次；
-  两者都先由服务器周常状态放行，不把三周周期写入 Cron。
+- 服务器已统一读取周常状态，并在获取账号锁和连接前过滤纯怪异塔任务。
+- 怪异塔门禁区分爬塔窗口和周五上午收尾窗口：00:00 后爬塔禁止，
+  领取钥匙、使用和合成仍允许到 12:00。
+- 爬塔和领取/使用/合成的 Cron 由用户自行安排；服务器只按周常窗口放行，
+  不把三周周期写死在 Cron 中。
+- 连接后通过 `activity_get` 校验；不一致或 `200160` 均不盲目重试。
 
 完整方案见
 [weekly-activity-scheduler.md](weekly-activity-scheduler.md)。
@@ -153,6 +156,8 @@ src/views/BatchDailyTasks.vue
 src/components/Tower/WeirdTowerStatus.vue
 render-backend/lib/batchSettings.js
 render-backend/lib/nativeBatchTasks.js
+render-backend/lib/weeklyActivityState.js
+src/utils/weeklyActivity.js
 ```
 
 验证：
@@ -162,6 +167,9 @@ test/towerClimbLimit.test.js
 test/batchSettings.test.js
 test/batchDailyFeatureUi.test.js
 test/nativeBatchTasks.test.js
+test/weeklyActivityState.test.js
+test/weeklyActivityScheduler.test.js
+test/weeklyActivitySchedulerServer.test.js
 ```
 
 ## 7. 可预期跳过
@@ -176,6 +184,7 @@ test/nativeBatchTasks.test.js
 700020   已经领取过
 2600040  梦境阵容已选择
 1100010  本周限购已领取（对应场景）
+400340   操作过快/服务端限频，应等待冷却而不是立即连续重试
 ```
 
 是否降级必须结合任务上下文，不能全部全局忽略。

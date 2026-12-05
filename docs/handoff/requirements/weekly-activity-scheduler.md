@@ -1,8 +1,11 @@
 # 周常活动状态与怪异塔调度设计
 
-> 状态：方案已确认，待实现
+> 状态：已实现并完成当前周游戏校验，等待 2026-12-11 完整周常边界实机观察
+> 交接同步：2026-12-05 CST
 > 目标：用服务器周常状态控制怪异塔高频定时任务是否执行
 > 适用时区：`Asia/Shanghai`
+> 实现日期：2026-12-04
+> 部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:0279905-weekly-scheduler-20261204-r2`
 
 ## 1. 需求背景
 
@@ -186,7 +189,7 @@ cyclePosition = elapsed mod 21 天
 weekIndex = floor(cyclePosition / 7 天)
 weekStart = anchorAt + floor(elapsed / 7 天) * 7 天
 activityStart = weekStart + 12 小时
-activityEnd = activityStart + 7 天
+activityEnd = weekStart + 7 天
 towerMaintenanceEnd = activityEnd + 12 小时
 ```
 
@@ -266,7 +269,14 @@ canMaintainWeirdTower =
 
 不是黑市周时，上述任务全部跳过。
 
+领取免费道具、单独使用、单独合成的三个旧任务入口已从选择器移除，仅保留隐藏兼容
+执行能力处理历史定时任务。新任务只提供“一键爬怪异塔”和
+“一键怪异塔领取+使用+合成”。
+
 ## 9. 推荐 Cron 配置
+
+以下频率仅是示例，不作为任务保存时的固定值。当前界面允许用户自行选择每天时间或
+填写任意 Cron。
 
 ### 9.1 每四小时爬塔
 
@@ -340,26 +350,10 @@ canMaintainWeirdTower =
 
 ## 11. 面板显示
 
-批量日常面板建议显示：
+批量日常面板当前只显示活动周，例如：
 
 ```text
 当前活动周：江湖黑市
-活动状态：进行中
-活动结束：12-11 00:00
-怪异塔状态：可爬塔、可合成
-怪异塔收尾截止：12-11 12:00
-状态来源：周期计算 + 游戏校验
-最后更新：12-04 12:05:03
-```
-
-周五上午示例：
-
-```text
-当前活动周：无活动
-上一期怪异塔：江湖黑市收尾中
-爬塔：已关闭
-领取钥匙/合成：开放
-收尾截止：12-11 12:00
 ```
 
 建议 API：
@@ -369,8 +363,8 @@ GET  /api/weekly-activity/state
 POST /api/weekly-activity/refresh
 ```
 
-面板默认只提供“立即刷新”，不直接允许匿名修改周常。
-如需手动纠正，应使用管理员权限、显示二次确认并记录修改人、修改原因和时间。
+阶段、截止时间和游戏校验结果仍保存在状态 API 中供服务器门禁使用，但不再展示在
+批量日常面板。面板不直接允许匿名修改周常。
 
 ## 12. 日志和任务状态
 
@@ -435,7 +429,7 @@ POST /api/weekly-activity/refresh
 
 缺陷：每 4 小时爬塔和每 2 小时合并可能在整点同时触发。
 
-处理：Cron 错开分钟；账号锁继续作为第二道保护。
+处理：用户自行选择触发时间；账号锁继续作为第二道保护。
 
 ### 13.7 多实例部署
 
@@ -443,17 +437,21 @@ POST /api/weekly-activity/refresh
 
 处理：当前单实例可用原子文件写入；多实例迁移时使用共享数据库、版本号和租约。
 
-## 14. 实现范围
+## 14. 当前实现
 
-建议新增：
+已新增：
 
 ```text
 render-backend/lib/weeklyActivityState.js
-data/weekly-activity-state.json（容器内运行时数据）
+src/utils/weeklyActivity.js
+data/weekly-activity-config.json（容器内轮换配置）
+data/weekly-activity-state.json（容器内运行态）
 test/weeklyActivityState.test.js
+test/weeklyActivityScheduler.test.js
+test/weeklyActivitySchedulerServer.test.js
 ```
 
-需要修改：
+已修改：
 
 ```text
 render-backend/server.js
@@ -462,13 +460,60 @@ render-backend/lib/dataStore.js
 render-backend/lib/nativeBatchTasks.js
 src/views/BatchDailyTasks.vue
 src/api/batchSchedules.js
+src/components/Common/IdentityCard.vue
+src/components/Tower/WeirdTowerStatus.vue
 ```
 
-如果需要前端共享阶段计算：
+实现行为：
+
+- 默认锚点为 `2026-12-04T00:00:00+08:00`，黑市周、招募周、宝箱周轮换。
+- 活动按 `[周五 12:00, 下周五 00:00)` 计算，周五 00:00–11:59 为间歇期。
+- 周五 00:00 单独进入上一期黑市周怪异塔 `aftercare`，12:00 全部关闭。
+- 启动、每次读取和每次任务预检都会按当前时间重新计算，不依赖刷新 Cron 是否成功。
+- 周五 `00:05` 和 `12:05` 自动刷新；`12:05` 尝试用首个空闲启用账号执行
+  `activity_get` 校验。
+- 纯怪异塔任务在账号锁、Token 刷新和连接前快速跳过；混合任务只移除关闭的
+  怪异塔子任务。
+- 连接后仍执行一次 `activity_get`；服务器周期与游戏不一致时停止怪异塔写操作。
+- 爬塔和收尾任务执行过程中持续检查北京时间截止点，到达边界后停止后续命令。
+- `200160` 继续按正常警告跳过，不进入失败重试。
+- “一键爬怪异塔”和“一键怪异塔领取+使用+合成”的每天时间或 Cron
+  均由用户自行设置，代码不强制固定时间。
+- 定时任务选择器只保留上述两个怪异塔入口；领取免费道具、单独使用道具、
+  单独合成三个旧入口从选择器移除，但保留隐藏兼容执行能力。
+- 批量日常面板只在定时任务摘要下显示“当前活动周：江湖黑市”一行。
+
+API：
 
 ```text
-src/utils/weeklyActivity.js
+GET  /api/weekly-activity/state
+POST /api/weekly-activity/refresh
 ```
+
+`POST /api/weekly-activity/refresh` 默认只重算本地状态；传入
+`{"verify_game":true}` 时才连接首个空闲启用账号做只读游戏校验。
+
+线上任务：
+
+```text
+怪异塔爬塔  用户自定义  仅 climbWeirdTower
+怪异塔收尾  用户自定义  仅 batchUseAndMergeItems
+```
+
+已经存在的任务会保留服务器中上一次保存的时间，升级时不会自动改写。用户之后在
+“编辑定时任务”中选择每天时间或任意 Cron，保存时不会再被强制改回固定值。
+
+2026-12-04 部署后实测：
+
+- 容器 `healthy`，重启次数 `0`。
+- `/health` 返回 `activeCrons=14`。
+- 状态为江湖黑市周、活动进行中、怪异塔 `climb`。
+- `POST /api/weekly-activity/refresh` 的游戏校验为 `matched`，
+  游戏活动识别为 `black_market`。
+- 两个状态文件以 `0600` 权限写入 `/data`。
+
+2026-12-05 状态复核仍为江湖黑市周、怪异塔 `climb`，游戏校验 `matched`。
+下一次边界验收为 `2026-12-11 00:00/12:00`。
 
 ## 15. 测试重点
 
@@ -487,27 +532,38 @@ src/utils/weeklyActivity.js
 - `200160` 不触发自动重试。
 - 同一周期重复执行不会重复消耗资源。
 
-## 16. 实施顺序
+## 16. 验证
 
-1. 实现纯时间计算模块和边界测试。
-2. 增加持久化运行态、启动重算和状态 API。
-3. 批量日常面板显示当前周常、阶段和倒计时。
-4. 在服务器任务执行前增加预连接门禁。
-5. 在原生任务中增加逐任务门禁，兼容混合任务。
-6. 配置每 4 小时爬塔和每 2 小时领取/合成任务。
-7. 使用测试账号观察一个完整周常周期。
-8. 验证周五 00:00 的爬塔关闭和收尾窗口。
+自动验证：
 
-## 17. 当前实现缺口
+```bash
+node --test test/weeklyActivityState.test.js \
+  test/weeklyActivityScheduler.test.js \
+  test/weeklyActivitySchedulerServer.test.js \
+  test/nativeBatchTasks.test.js \
+  test/batchSchedules.test.js \
+  test/batchDailyFeatureUi.test.js \
+  test/localStore.test.js
 
-当前代码中：
+./node_modules/.bin/eslint src render-backend test \
+  public/game/multi-game-storage-bridge.js \
+  public/game/diagnose_require.js \
+  vite.config.js worker.js eslint.config.mjs uno.config.ts \
+  --max-warnings 0
 
-- 浏览器页面已有硬编码三周锚点计算。
-- 现有前端锚点使用 `2025-12-12T12:00:00` 的活动开放时间；迁移到服务器设计时必须明确
-  转换为周五 00:00 的周期锚点，避免重复叠加 12 小时。
-- 单账号页面和批量页面能禁用部分怪异塔按钮。
-- 服务器原生 `climbWeirdTower` 尚未在连接或写操作前统一读取周常门禁。
-- 服务器没有向批量日常面板暴露统一的当前活动周运行态。
-- 爬塔窗口和收尾窗口尚未拆成独立服务器状态。
+./node_modules/.bin/vite build
+```
 
-在上述缺口完成前，不能把本设计标记为“已实现”。
+上线后仍需使用测试账号观察一个完整周常周期，并实机观察周五 00:00、
+周五 12:00 两个边界。
+
+## 17. 剩余验收
+
+自动测试已覆盖日期边界、跨月/跨年、重启恢复、混合任务过滤、游戏状态不一致、
+API 和 Cron 注册。仍需在真实服务器观察一个完整三周周期，重点确认：
+
+- 周五 00:00 之后持续运行中的爬塔任务能在下一条命令前停止。
+- 周五上午 `aftercare` 中领取、使用和合成仍可正常执行。
+- 游戏维护延迟时，`activity_get` 不一致能阻止写操作并在面板显示 warning。
+- 官方轮换锚点或活动 ID 变化时，更新 `weekly-activity-config.json`
+  或周常协议后无需修改 Cron。

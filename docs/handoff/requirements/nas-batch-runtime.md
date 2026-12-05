@@ -1,6 +1,7 @@
 # 服务器批量调度与任务运行设计
 
 > 状态：已实现
+> 交接同步：2026-12-05 CST
 > 目标：浏览器关闭后，账号任务仍由服务器持续运行
 
 ## 1. 运行架构
@@ -192,6 +193,10 @@ GET /api/tasks/runtime
 
 混合任务不能因为一个周常子任务关闭就跳过整组日常任务。完整设计见
 [weekly-activity-scheduler.md](weekly-activity-scheduler.md)。
+
+服务器已实现该门禁：启动和任务预检动态计算状态，持久化文件为
+`weekly-activity-config.json`、`weekly-activity-state.json`；纯怪异塔任务在账号锁
+和游戏连接前跳过，混合任务只过滤怪异塔子任务。
 
 ## 12. 测试重点
 

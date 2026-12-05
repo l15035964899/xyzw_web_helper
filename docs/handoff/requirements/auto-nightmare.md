@@ -1,9 +1,10 @@
 # 自动十殿设计文档
 
 > 状态：自动挑战和挑战后免费寻宝均已实现并实机验证
+> 交接同步：2026-12-05 CST
 > 实现提交：`3e40df5`、`f6656c7`、`619516e`
 > 最近集成提交：`879203e`
-> 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:778403e-nightmare-lottery-r2`
+> 当前统一部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:0279905-weekly-scheduler-20261204-r2`
 > 入口：批量日常 → 十殿配置
 > 核心文件：`render-backend/lib/nightmareRunner.js`
 > 自动寻宝实现：[nightmare-auto-lottery.md](nightmare-auto-lottery.md)

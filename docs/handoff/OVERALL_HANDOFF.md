@@ -1,13 +1,14 @@
 # XYZW 服务器自动化整体交接方案
 
-> 更新时间：2026-12-04 CST
+> 更新时间：2026-12-05 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 本次功能基线：`4563d69`（周常与怪异塔功能提交合并后）
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:38c2c74-black-market-weekly-20261204-r1`
+> 本次功能基线：`9cf5e07`
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:0279905-weekly-scheduler-20261204-r2`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
 > 镜像说明：当前镜像包含俱乐部商店月度/周度任务、Token 稳定角色去重、服务器 BIN
-> 首次连接自动恢复、十殿自动领取铃铛/寻宝和江湖黑市周双免费礼包；
+> 首次连接自动恢复、十殿自动领取铃铛/寻宝、江湖黑市周双免费礼包和服务器周常/
+> 怪异塔调度门禁；
 > 后续服务器迁移应使用对应提交重新构建不可变镜像。
 
 ## 0. 文档定位
@@ -25,20 +26,21 @@
 
 ## 1. 当前状态快照
 
-| 项目 | 2026-12-04 状态 |
+| 项目 | 2026-12-05 状态 |
 | --- | --- |
 | 服务器 | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:38c2c74-black-market-weekly-20261204-r1` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:0279905-weekly-scheduler-20261204-r2` |
 | 存储 | `STORE_MODE=local` |
-| 健康接口 | `status=ok`、`activeCrons=13` |
+| 健康接口 | `status=ok`、`activeCrons=14` |
 | 服务器账号 | 12 个，全部启用 |
 | 角色身份 | 12/12 已验证，0 个身份错误 |
-| 服务器任务 | 共 14 个任务，启用 13 个；以 `/api/tasks` 实时数据为准 |
+| 服务器任务 | 共 15 个任务，启用 14 个；怪异塔爬塔/合成已拆分为两个任务 |
 | 十殿任务 | 没有运行中的队伍 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
 | 服务器推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
-| Web/服务端测试 | 425 项串行测试通过 |
+| Web/服务端测试 | 447 项串行测试通过 |
+| 周常实机校验 | 2026-12-05 江湖黑市周，游戏活动 `matched`，怪异塔为 `climb` |
 | 桌面端测试 | 18 项通过 |
 | 桌面端版本 | `2.1.3` |
 | 服务器迁移 | 可行性评估完成；当前仍运行在服务器，等待服务器环境确认 |
@@ -73,7 +75,8 @@ git@github.com:l15035964899/xyzw_web_helper.git
 
 ```text
 本地 main 与 fork/main 已通过用户授权同步
-最近功能代码提交为 879203e
+本次功能代码提交为 9cf5e07
+本次文档同步随当前分支一并推送
 origin/main = cf45acf
 ```
 
@@ -84,7 +87,7 @@ origin/main = cf45acf
 | 自动十殿 | [auto-nightmare.md](requirements/auto-nightmare.md) | 自动挑战、阵容恢复和挑战后寻宝均已实现 |
 | 十殿自动寻宝 | [nightmare-auto-lottery.md](requirements/nightmare-auto-lottery.md) | 已抓包、实机验证并接入挑战结束与独立定时任务 |
 | 周常礼包与日志 | [weekly-gifts-and-logs.md](requirements/weekly-gifts-and-logs.md) | 招募周、宝箱周、江湖黑市周双免费礼包均已完成并部署 |
-| 周常状态与怪异塔调度 | [weekly-activity-scheduler.md](requirements/weekly-activity-scheduler.md) | 方案已确认，待实现服务器周常门禁和面板状态 |
+| 周常状态与怪异塔调度 | [weekly-activity-scheduler.md](requirements/weekly-activity-scheduler.md) | 已实现服务器周常门禁、游戏校验和当前活动周状态；触发时间由用户自定义 |
 | 服务器调度与任务运行 | [nas-batch-runtime.md](requirements/nas-batch-runtime.md) | 已实现 |
 | 角色身份与 Token | [role-identity-and-token.md](requirements/role-identity-and-token.md) | 已实现并在线验证 |
 | 桌面端、浏览器与 BIN | [desktop-client-and-bin.md](requirements/desktop-client-and-bin.md) | 已实现服务器 BIN 临时读取 |
@@ -118,6 +121,8 @@ origin/main = cf45acf
 /volume1/docker/xyzw-nas-all/data/token-refresh-credentials.json
 /volume1/docker/xyzw-nas-all/data/nightmare-runs.json
 /volume1/docker/xyzw-nas-all/data/pushing-runs.json
+/volume1/docker/xyzw-nas-all/data/weekly-activity-config.json
+/volume1/docker/xyzw-nas-all/data/weekly-activity-state.json
 ```
 
 Cloudflare、Render、Supabase 暂不是运行依赖。没有明确授权，不删除这些云端资源，
@@ -136,6 +141,7 @@ Cloudflare、Render、Supabase 暂不是运行依赖。没有明确授权，不�
 | 服务器主服务 | `render-backend/server.js` | API、Cron、队列、任务编排和十殿接口 |
 | 服务器游戏连接 | `render-backend/lib/gameClient.js` | Backend WebSocket 和协议映射 |
 | 原生任务 | `render-backend/lib/nativeBatchTasks.js` | 单账号定时任务 |
+| 周常与怪异塔门禁 | `render-backend/lib/weeklyActivityState.js`、`src/utils/weeklyActivity.js` | 三周轮换、周五收尾、游戏校验和任务预检 |
 | 调度状态 | `render-backend/lib/dailyTaskRunner.js`、`dailyTaskState.js` | 每日任务执行与官方配置 |
 | 重试 | `render-backend/lib/taskRetry.js` | 安全重试与延期续跑 |
 | 账号锁 | `render-backend/lib/tokenLockQueue.js`、`manualLeaseManager.js` | FIFO 锁与手动租约 |
@@ -344,9 +350,9 @@ GET /api/tasks/runtime
 15. 未重新保存的旧俱乐部任务仍会兼容回退固定三项；编辑并保存任务后会切换为
     `clubStoreProfilesRequired=true`。新增账号在使用显式模式前不能自动继承
     8/9/205。
-16. 周常状态目前仍部分依赖前端硬编码锚点；服务器尚未对爬塔和收尾窗口执行统一门禁。
-    设计见 `requirements/weekly-activity-scheduler.md`，实现前不能把怪异塔定时任务
-    视为已完成周常适配。
+16. 周常状态已由服务器共享时间模型和持久化运行态统一管理；下一次完整边界验收为
+    `2026-12-11 00:00` 爬塔关闭、上午收尾和 `2026-12-11 12:00` 全部关闭。
+    实现说明见 `requirements/weekly-activity-scheduler.md`。
 
 ## 12. 最终检查清单
 
