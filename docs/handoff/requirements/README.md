@@ -1,8 +1,8 @@
 # 需求设计文档索引
 
 > 同步日期：2026-12-05 CST
-> 当前部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:0279905-weekly-scheduler-20261204-r2`
-> 当前测试基线：Web/服务端 447 项、桌面端 18 项
+> 当前部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:4dc50a3-reserved-windows-20261205-r4`
+> 当前测试基线：Web/服务端 456 项、桌面端 18 项
 
 本目录保存各功能的独立设计和维护说明。新增需求时优先新建文档，并从
 [整体交接方案](../OVERALL_HANDOFF.md) 和本索引链接过去。
@@ -13,7 +13,9 @@
 | [nightmare-auto-lottery.md](nightmare-auto-lottery.md) | 十殿铃铛领取、免费寻宝、每 5 次奖励和结果重查 |
 | [weekly-gifts-and-logs.md](weekly-gifts-and-logs.md) | 十殿礼包、周常免费礼包、错误码和日志时间 |
 | [weekly-activity-scheduler.md](weekly-activity-scheduler.md) | 三周轮换状态、活动间歇、怪异塔用户自定义调度与执行门禁 |
+| [war-guess-reward-claim.md](war-guess-reward-claim.md) | 月赛助威状态、上期奖励领取和定时任务 |
 | [nas-batch-runtime.md](nas-batch-runtime.md) | 服务器 Cron、账号锁、租约、推图会话协调和持久化 |
+| [scheduled-task-reserved-windows.md](scheduled-task-reserved-windows.md) | 周六盐场、周日蟠桃期间的自动任务避让 |
 | [role-identity-and-token.md](role-identity-and-token.md) | 角色身份校验、BIN 续期和防串号 |
 | [desktop-client-and-bin.md](desktop-client-and-bin.md) | Electron、浏览器认证会话和临时 BIN 通道 |
 | [daily-task-reliability.md](daily-task-reliability.md) | 每日任务、宝箱、黑市、功法残卷、竞技场清票和错误处理 |

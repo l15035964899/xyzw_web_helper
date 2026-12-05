@@ -5,7 +5,7 @@
 > 目标：用服务器周常状态控制怪异塔高频定时任务是否执行
 > 适用时区：`Asia/Shanghai`
 > 实现日期：2026-12-04
-> 部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:0279905-weekly-scheduler-20261204-r2`
+> 部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:4dc50a3-reserved-windows-20261205-r4`
 
 ## 1. 需求背景
 

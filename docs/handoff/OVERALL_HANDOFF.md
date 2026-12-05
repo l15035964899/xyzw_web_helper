@@ -3,12 +3,12 @@
 > 更新时间：2026-12-05 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 本次功能基线：`9cf5e07`
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:0279905-weekly-scheduler-20261204-r2`
+> 本次功能基线：`de5c486`、`c4fdc2b`
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:4dc50a3-reserved-windows-20261205-r4`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
 > 镜像说明：当前镜像包含俱乐部商店月度/周度任务、Token 稳定角色去重、服务器 BIN
 > 首次连接自动恢复、十殿自动领取铃铛/寻宝、江湖黑市周双免费礼包和服务器周常/
-> 怪异塔调度门禁；
+> 怪异塔调度门禁、月赛助威领奖和周末账号保留时段避让；
 > 后续服务器迁移应使用对应提交重新构建不可变镜像。
 
 ## 0. 文档定位
@@ -30,7 +30,7 @@
 | --- | --- |
 | 服务器 | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:0279905-weekly-scheduler-20261204-r2` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:4dc50a3-reserved-windows-20261205-r4` |
 | 存储 | `STORE_MODE=local` |
 | 健康接口 | `status=ok`、`activeCrons=14` |
 | 服务器账号 | 12 个，全部启用 |
@@ -39,7 +39,7 @@
 | 十殿任务 | 没有运行中的队伍 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
 | 服务器推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
-| Web/服务端测试 | 447 项串行测试通过 |
+| Web/服务端测试 | 456 项串行测试通过 |
 | 周常实机校验 | 2026-12-05 江湖黑市周，游戏活动 `matched`，怪异塔为 `climb` |
 | 桌面端测试 | 18 项通过 |
 | 桌面端版本 | `2.1.3` |
@@ -75,7 +75,7 @@ git@github.com:l15035964899/xyzw_web_helper.git
 
 ```text
 本地 main 与 fork/main 已通过用户授权同步
-本次功能代码提交为 9cf5e07
+本次功能代码提交为 de5c486、c4fdc2b
 本次文档同步随当前分支一并推送
 origin/main = cf45acf
 ```
@@ -88,7 +88,9 @@ origin/main = cf45acf
 | 十殿自动寻宝 | [nightmare-auto-lottery.md](requirements/nightmare-auto-lottery.md) | 已抓包、实机验证并接入挑战结束与独立定时任务 |
 | 周常礼包与日志 | [weekly-gifts-and-logs.md](requirements/weekly-gifts-and-logs.md) | 招募周、宝箱周、江湖黑市周双免费礼包均已完成并部署 |
 | 周常状态与怪异塔调度 | [weekly-activity-scheduler.md](requirements/weekly-activity-scheduler.md) | 已实现服务器周常门禁、游戏校验和当前活动周状态；触发时间由用户自定义 |
+| 月赛助威奖励 | [war-guess-reward-claim.md](requirements/war-guess-reward-claim.md) | 已实现、部署并完成测试账号领取与幂等验证 |
 | 服务器调度与任务运行 | [nas-batch-runtime.md](requirements/nas-batch-runtime.md) | 已实现 |
+| 定时任务账号保留时段 | [scheduled-task-reserved-windows.md](requirements/scheduled-task-reserved-windows.md) | 周六盐场、周日蟠桃期间自动任务延期 |
 | 角色身份与 Token | [role-identity-and-token.md](requirements/role-identity-and-token.md) | 已实现并在线验证 |
 | 桌面端、浏览器与 BIN | [desktop-client-and-bin.md](requirements/desktop-client-and-bin.md) | 已实现服务器 BIN 临时读取 |
 | 日常任务可靠性 | [daily-task-reliability.md](requirements/daily-task-reliability.md) | 已实现主要修复 |

@@ -89,6 +89,9 @@ pushing-runs.json
 - 维护窗口内触发的任务等待到 `07:05` 后补跑。
 - 手动执行不受此避让限制。
 - 维护避让不能被当作任务失败。
+- 该检查仍位于 Cron 回调；周六盐场和周日蟠桃使用独立的
+  `executeTask` 中央门禁，详见
+  [scheduled-task-reserved-windows.md](scheduled-task-reserved-windows.md)。
 
 ## 8. 日志
 
@@ -144,6 +147,8 @@ src/utils/logTypeFilter.js
 - 两侧执行日志均支持 `all / info / warn / error` 类型筛选
 - 月赛助威读取 Apex `stage=10` 决赛赛程，按 `endDate` 和
   `fightTime - 300` 判断开放时间；`lockTime` 只是竞猜锁盘时间
+- 月赛助威奖励使用独立的 `warGuessClaimRewards` 任务，读取
+  `warguess_getguessinfo` 后领取 `state=2` 的上期奖励，再以 `state=3` 复核
 - 删除定时任务前必须弹出确认框，明确显示任务名称、执行时间或 Cron，并说明
   删除后不会删除游戏账号数据
 
@@ -197,6 +202,18 @@ GET /api/tasks/runtime
 服务器已实现该门禁：启动和任务预检动态计算状态，持久化文件为
 `weekly-activity-config.json`、`weekly-activity-state.json`；纯怪异塔任务在账号锁
 和游戏连接前跳过，混合任务只过滤怪异塔子任务。
+
+### 12.1 账号保留时段
+
+所有自动任务统一避开：
+
+```text
+周六 20:00-21:00
+周日 20:00-20:30
+```
+
+窗口内触发的任务延期到窗口结束补跑；手动执行不受限制。实现和边界见
+[scheduled-task-reserved-windows.md](scheduled-task-reserved-windows.md)。
 
 ## 12. 测试重点
 
