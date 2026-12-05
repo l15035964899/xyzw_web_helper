@@ -60,6 +60,7 @@ const TASK_TYPE_LABELS = {
   taskStarted: "定时任务开始",
   taskCompleted: "定时任务完成",
   maintenanceDeferred: "维护避让",
+  accountReservedDeferred: "账号保留时段避让",
   accountRetry: "失败账号重试",
   startBatch: "日常任务",
   claimHangUpRewards: "领取挂机并加钟",

@@ -11,6 +11,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import express from "express";
 import cron from "node-cron";
+import { getAccountReservedDelay } from "./lib/accountReservedTime.js";
 import { createApiKeyMiddleware } from "./lib/apiKeyAuth.js";
 import { createAppAuthMiddleware } from "./lib/appAuth.js";
 import { applyBatchSettingsToTask } from "./lib/batchSettings.js";
@@ -1105,6 +1106,7 @@ async function repairTokenIdentityFromCredential(token) {
 
 // ==================== 任务执行引擎 ====================
 const runningTasks = new Set();
+const accountReservedWaitingTasks = new Set();
 const runningNightmareTeams = new Set();
 const nightmareSequenceGate = new NightmareSequenceGate();
 let failedTaskRetryScheduler = null;
@@ -1141,6 +1143,53 @@ const pushSessionManager = new PushSessionManager({
     );
   },
 });
+
+const ACCOUNT_RESERVED_AUTO_SOURCES = new Set([
+  "nas",
+  "nas-cron",
+  "nas-scheduler",
+  "nas-retry",
+  "nas-cross-week-resume",
+]);
+
+async function waitForAccountReservedWindow(task, source) {
+  if (!ACCOUNT_RESERVED_AUTO_SOURCES.has(source)) return true;
+  const reserved = getAccountReservedDelay(new Date());
+  if (reserved.delayMs <= 0) return true;
+  if (accountReservedWaitingTasks.has(task.id)) {
+    addLog(
+      "WARN",
+      "cron",
+      `任务“${task.name}”已在账号保留时段等待中，忽略重复触发`,
+      { taskId: task.id },
+    );
+    return false;
+  }
+
+  accountReservedWaitingTasks.add(task.id);
+  const resumeText = reserved.resumeAt.toLocaleString("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour12: false,
+  });
+  const waitMessage = `账号保留时段（${reserved.label}）：任务“${task.name}”将延后到 ${resumeText} 执行`;
+  addLog("INFO", "cron", waitMessage, {
+    taskId: task.id,
+    resumeAt: reserved.resumeAt.toISOString(),
+  });
+  await logToDb(task.id, null, "accountReservedDeferred", "info", waitMessage, {
+    source,
+    level: "info",
+  });
+  try {
+    await sleep(reserved.delayMs);
+  } finally {
+    accountReservedWaitingTasks.delete(task.id);
+  }
+  addLog("INFO", "cron", `账号保留时段结束，开始补跑任务“${task.name}”`, {
+    taskId: task.id,
+  });
+  return true;
+}
 
 async function refreshWeeklyActivityState({
   verifyGame = false,
@@ -1235,6 +1284,7 @@ async function executeTask(task, { source = "nas", retryAttempt = 0 } = {}) {
     });
     return false;
   }
+  if (!(await waitForAccountReservedWindow(task, source))) return false;
   const isNightmareTask = taskKeys.includes("nightmareChallenge");
   if (!isNightmareTask) {
     const gateWait = await nightmareSequenceGate.wait(task.id, {
