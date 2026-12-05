@@ -25,6 +25,7 @@ import {
 import { runCharmPurchaseForClient } from "./nightmareRunner.js";
 import { normalizeSelectedCharmSettings } from "./nightmareSettings.js";
 import { expectedRoleIdFromToken } from "./roleIdentity.js";
+import { getWeirdTowerTaskGate } from "./weeklyActivityState.js";
 import { detectWeeklyStoreState } from "./weeklyStore.js";
 
 const FISH_TARGET = 320;
@@ -403,7 +404,7 @@ async function runClimbTower(client, token, task) {
   }
 }
 
-async function runClimbWeirdTower(client, token, task) {
+async function runClimbWeirdTower(client, token, task, context = {}) {
   const { options, send } = createRunner(client, token, task);
   const settings = accountSettings(token);
   const formation = await switchFormation(
@@ -418,13 +419,25 @@ async function runClimbWeirdTower(client, token, task) {
   );
   let count = 0;
   let failures = 0;
+  let stoppedByWindow = false;
+  const climbEndMs = Date.parse(
+    context.weeklyActivityState?.towerClimbEndAt || "",
+  );
   try {
     const initial = await send("evotower_getinfo", {}, 5000);
     await claimPendingEvoTowerRewards(client, initial?.evoTower);
     let energy = Number(initial?.evoTower?.energy || 0);
     while (energy > 0 && count < maxClimb && failures < 3) {
+      if (Number.isFinite(climbEndMs) && Date.now() >= climbEndMs) {
+        stoppedByWindow = true;
+        break;
+      }
       try {
         await send("evotower_readyfight", {}, 5000);
+        if (Number.isFinite(climbEndMs) && Date.now() >= climbEndMs) {
+          stoppedByWindow = true;
+          break;
+        }
         await send("evotower_fight", { battleNum: 1, winNum: 1 }, 10000);
         count += 1;
         failures = 0;
@@ -450,7 +463,10 @@ async function runClimbWeirdTower(client, token, task) {
     return {
       cmd: "climbWeirdTower",
       success: true,
-      message: `怪异塔完成，共挑战 ${count} 次`,
+      status: stoppedByWindow ? "info" : undefined,
+      message: stoppedByWindow
+        ? `本期怪异塔爬塔窗口已结束，不再重试；本次共挑战 ${count} 次`
+        : `怪异塔完成，共挑战 ${count} 次`,
     };
   } finally {
     await restoreFormation(client, formation);
@@ -1072,8 +1088,19 @@ async function runTopUpArena(
   }
 }
 
-async function runFreeEnergy(client, token, task) {
+async function runFreeEnergy(client, token, task, context = {}) {
   const { send } = createRunner(client, token, task);
+  const maintenanceEndMs = Date.parse(
+    context.weeklyActivityState?.towerMaintenanceEndAt || "",
+  );
+  if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+    return {
+      cmd: "batchClaimFreeEnergy",
+      success: true,
+      status: "info",
+      message: "怪异塔收尾窗口已结束，跳过免费道具领取",
+    };
+  }
   const info = await send("mergebox_getinfo", { actType: 1 }, 8000);
   const freeEnergy = Number(info?.mergeBox?.freeEnergy || 0);
   if (freeEnergy <= 0) {
@@ -1081,6 +1108,14 @@ async function runFreeEnergy(client, token, task) {
       cmd: "batchClaimFreeEnergy",
       success: true,
       message: "当前没有可领取的怪异塔免费道具",
+    };
+  }
+  if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+    return {
+      cmd: "batchClaimFreeEnergy",
+      success: true,
+      status: "info",
+      message: "怪异塔收尾窗口已结束，跳过免费道具领取",
     };
   }
   await send("mergebox_claimfreeenergy", { actType: 1 }, 5000);
@@ -1091,14 +1126,25 @@ async function runFreeEnergy(client, token, task) {
   };
 }
 
-async function runUseWeirdTowerItems(client, token, task) {
+async function runUseWeirdTowerItems(client, token, task, context = {}) {
   const { send } = createRunner(client, token, task);
+  const maintenanceEndMs = Date.parse(
+    context.weeklyActivityState?.towerMaintenanceEndAt || "",
+  );
   const info = await send("mergebox_getinfo", { actType: 1 }, 5000);
   const tower = await send("evotower_getinfo", {}, 5000);
   let cost = Number(info?.mergeBox?.costTotalCnt || 0);
   let remaining = Number(tower?.evoTower?.lotteryLeftCnt || 0);
   let used = 0;
   while (remaining > 0) {
+    if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+      return {
+        cmd: "batchUseItems",
+        success: true,
+        status: "info",
+        message: `怪异塔收尾窗口已结束，本次已使用 ${used} 个钥匙`,
+      };
+    }
     const pos =
       cost < 2
         ? { gridX: 4, gridY: 5 }
@@ -1111,9 +1157,11 @@ async function runUseWeirdTowerItems(client, token, task) {
     used += 1;
     await sleep(400);
   }
-  await send("mergebox_claimcostprogress", { actType: 1 }, 5000).catch(
-    () => {},
-  );
+  if (!Number.isFinite(maintenanceEndMs) || Date.now() < maintenanceEndMs) {
+    await send("mergebox_claimcostprogress", { actType: 1 }, 5000).catch(
+      () => {},
+    );
+  }
   return {
     cmd: "batchUseItems",
     success: true,
@@ -1143,7 +1191,15 @@ function isPermanentWeirdTowerSkip(error) {
   return String(error?.message || error || "").includes("200160");
 }
 
-async function runWeirdTowerMergeRound(send) {
+async function runWeirdTowerMergeRound(send, maintenanceEndMs = Number.NaN) {
+  if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+    return {
+      ok: true,
+      merged: false,
+      claimed: false,
+      stoppedByWindow: true,
+    };
+  }
   let info;
   try {
     info = await send("mergebox_getinfo", { actType: 1 }, 5000);
@@ -1168,6 +1224,14 @@ async function runWeirdTowerMergeRound(send) {
       Number(info.mergeBox.taskMap[taskId] || 0) !== 0 &&
       !info.mergeBox.taskClaimMap?.[taskId]
     ) {
+      if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+        return {
+          ok: true,
+          merged: false,
+          claimed,
+          stoppedByWindow: true,
+        };
+      }
       try {
         await send(
           "mergebox_claimmergeprogress",
@@ -1196,6 +1260,14 @@ async function runWeirdTowerMergeRound(send) {
 
   const level8 = Number(info.mergeBox.taskMap?.["251212208"] || 0) !== 0;
   if (level8) {
+    if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+      return {
+        ok: true,
+        merged: false,
+        claimed,
+        stoppedByWindow: true,
+      };
+    }
     try {
       await send("mergebox_automergeitem", { actType: 1 }, 10000);
       await sleep(1200);
@@ -1216,6 +1288,14 @@ async function runWeirdTowerMergeRound(send) {
   let merged = false;
   for (const items of Object.values(groups)) {
     while (items.length >= 2) {
+      if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+        return {
+          ok: true,
+          merged,
+          claimed,
+          stoppedByWindow: true,
+        };
+      }
       const source = items.shift();
       const target = items.shift();
       try {
@@ -1245,11 +1325,22 @@ async function runWeirdTowerMergeRound(send) {
   return { ok: true, merged, claimed };
 }
 
-async function runMergeWeirdTowerItems(client, token, task) {
+async function runMergeWeirdTowerItems(client, token, task, context = {}) {
   const { send } = createRunner(client, token, task);
+  const maintenanceEndMs = Date.parse(
+    context.weeklyActivityState?.towerMaintenanceEndAt || "",
+  );
   let mergedRounds = 0;
   for (let round = 0; round < 20; round += 1) {
-    const result = await runWeirdTowerMergeRound(send);
+    const result = await runWeirdTowerMergeRound(send, maintenanceEndMs);
+    if (result.stoppedByWindow) {
+      return {
+        cmd: "batchMergeItems",
+        success: true,
+        status: "info",
+        message: `怪异塔收尾窗口已结束，本次已处理 ${mergedRounds} 轮`,
+      };
+    }
     if (result.unavailable) {
       return {
         cmd: "batchMergeItems",
@@ -1270,7 +1361,12 @@ async function runMergeWeirdTowerItems(client, token, task) {
   };
 }
 
-async function runUseAndMergeWeirdTowerItems(client, token, task) {
+async function runUseAndMergeWeirdTowerItems(
+  client,
+  token,
+  task,
+  context = {},
+) {
   const { send } = createRunner(client, token, task);
   let totalUsed = 0;
   let mergeRounds = 0;
@@ -1279,10 +1375,21 @@ async function runUseAndMergeWeirdTowerItems(client, token, task) {
   let aborted = false;
   const maxRounds = 50;
   const maxConsecutiveErrors = 3;
+  const maintenanceEndMs = Date.parse(
+    context.weeklyActivityState?.towerMaintenanceEndAt || "",
+  );
 
   try {
     const freeInfo = await send("mergebox_getinfo", { actType: 1 }, 5000);
     if (Number(freeInfo?.mergeBox?.freeEnergy || 0) > 0) {
+      if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+        return {
+          cmd: "batchUseAndMergeItems",
+          success: true,
+          status: "info",
+          message: "怪异塔收尾窗口已结束，跳过免费道具领取",
+        };
+      }
       await send("mergebox_claimfreeenergy", { actType: 1 }, 5000).catch(
         () => {},
       );
@@ -1299,6 +1406,14 @@ async function runUseAndMergeWeirdTowerItems(client, token, task) {
   }
 
   for (let round = 0; round < maxRounds; round += 1) {
+    if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+      return {
+        cmd: "batchUseAndMergeItems",
+        success: true,
+        status: "info",
+        message: `怪异塔收尾窗口已结束，本次已使用 ${totalUsed} 个钥匙`,
+      };
+    }
     let tower;
     try {
       tower = await send("evotower_getinfo", {}, 5000);
@@ -1345,6 +1460,14 @@ async function runUseAndMergeWeirdTowerItems(client, token, task) {
     let openFailed = false;
 
     while (remaining > 0) {
+      if (Number.isFinite(maintenanceEndMs) && Date.now() >= maintenanceEndMs) {
+        return {
+          cmd: "batchUseAndMergeItems",
+          success: true,
+          status: "info",
+          message: `怪异塔收尾窗口已结束，本次已使用 ${totalUsed} 个钥匙`,
+        };
+      }
       const pos =
         cost < 2
           ? { gridX: 4, gridY: 5 }
@@ -1374,7 +1497,15 @@ async function runUseAndMergeWeirdTowerItems(client, token, task) {
     }
 
     mergeRounds += 1;
-    const mergeResult = await runWeirdTowerMergeRound(send);
+    const mergeResult = await runWeirdTowerMergeRound(send, maintenanceEndMs);
+    if (mergeResult.stoppedByWindow) {
+      return {
+        cmd: "batchUseAndMergeItems",
+        success: true,
+        status: "info",
+        message: `怪异塔收尾窗口已结束，本次已使用 ${totalUsed} 个钥匙`,
+      };
+    }
     if (mergeResult.unavailable) {
       return {
         cmd: "batchUseAndMergeItems",
@@ -1383,9 +1514,11 @@ async function runUseAndMergeWeirdTowerItems(client, token, task) {
         message: "怪异塔合成模块未开启，已跳过",
       };
     }
-    await send("mergebox_claimcostprogress", { actType: 1 }, 5000).catch(
-      () => {},
-    );
+    if (!Number.isFinite(maintenanceEndMs) || Date.now() < maintenanceEndMs) {
+      await send("mergebox_claimcostprogress", { actType: 1 }, 5000).catch(
+        () => {},
+      );
+    }
 
     if (usedThisRound > 0) {
       stallRounds = 0;
@@ -2097,10 +2230,6 @@ export const NATIVE_TASK_CATALOG = {
     group: "weekly",
     description: "只读取盐锭商店配置，按服务器实时周限补购",
   },
-  batchClaimFreeEnergy: {
-    name: "一键领取怪异塔免费道具",
-    group: "weirdTower",
-  },
   skinChallenge: { name: "一键换皮闯关", group: "dungeon" },
   legion_storebuygoods: {
     name: "一键购买四圣碎片",
@@ -2168,8 +2297,6 @@ export const NATIVE_TASK_CATALOG = {
       },
     ],
   },
-  batchUseItems: { name: "一键使用怪异塔道具", group: "weirdTower" },
-  batchMergeItems: { name: "一键怪异塔合成", group: "weirdTower" },
   batchUseAndMergeItems: {
     name: "一键怪异塔领取+使用+合成",
     group: "weirdTower",
@@ -2209,8 +2336,42 @@ export const NATIVE_TASK_CATALOG = {
   },
 };
 
+// Keep old scheduled tasks executable while removing these duplicate choices
+// from every task picker.
+const HIDDEN_NATIVE_TASK_CATALOG = {
+  batchClaimFreeEnergy: {
+    name: "一键领取怪异塔免费道具",
+    group: "weirdTower",
+    hiddenFromPicker: true,
+  },
+  batchUseItems: {
+    name: "一键使用怪异塔道具",
+    group: "weirdTower",
+    hiddenFromPicker: true,
+  },
+  batchMergeItems: {
+    name: "一键怪异塔合成",
+    group: "weirdTower",
+    hiddenFromPicker: true,
+  },
+};
+
 export async function runNativeBatchTask(key, client, context) {
   const { token, task } = context;
+  if (context.weeklyActivityState) {
+    const weeklyGate = getWeirdTowerTaskGate(key, context.weeklyActivityState);
+    if (weeklyGate.gated && !weeklyGate.allowed) {
+      return [
+        {
+          cmd: key,
+          success: true,
+          status: "info",
+          skipped: true,
+          message: weeklyGate.reason,
+        },
+      ];
+    }
+  }
   switch (key) {
     case "startBatch":
       return runDailyTasks(client, context);
@@ -2226,7 +2387,7 @@ export async function runNativeBatchTask(key, client, context) {
     case "climbTower":
       return [await runClimbTower(client, token, task)];
     case "climbWeirdTower":
-      return [await runClimbWeirdTower(client, token, task)];
+      return [await runClimbWeirdTower(client, token, task, context)];
     case "batchStudy":
       return [await runStudy(client, token, task)];
     case "batchOpenBox":
@@ -2300,7 +2461,7 @@ export async function runNativeBatchTask(key, client, context) {
         title: "俱乐部周商品",
       });
     case "batchClaimFreeEnergy":
-      return [await runFreeEnergy(client, token, task)];
+      return [await runFreeEnergy(client, token, task, context)];
     case "skinChallenge":
       return [await runSkinChallenge(client, token, task)];
     case "legion_storebuygoods":
@@ -2454,11 +2615,13 @@ export async function runNativeBatchTask(key, client, context) {
     case "batchLegacyGiftSendEnhanced":
       return [await runLegacyGift(client, token, task)];
     case "batchUseItems":
-      return [await runUseWeirdTowerItems(client, token, task)];
+      return [await runUseWeirdTowerItems(client, token, task, context)];
     case "batchMergeItems":
-      return [await runMergeWeirdTowerItems(client, token, task)];
+      return [await runMergeWeirdTowerItems(client, token, task, context)];
     case "batchUseAndMergeItems":
-      return [await runUseAndMergeWeirdTowerItems(client, token, task)];
+      return [
+        await runUseAndMergeWeirdTowerItems(client, token, task, context),
+      ];
     case "batchClaimPeachTasks":
       return [await runPeachTasks(client, token, task)];
     case "batchGenieSweep":
@@ -2487,7 +2650,10 @@ export async function runNativeBatchTask(key, client, context) {
 
 export function createNativeTaskDefinitions() {
   return Object.fromEntries(
-    Object.entries(NATIVE_TASK_CATALOG).map(([key, definition]) => [
+    Object.entries({
+      ...NATIVE_TASK_CATALOG,
+      ...HIDDEN_NATIVE_TASK_CATALOG,
+    }).map(([key, definition]) => [
       key,
       {
         ...definition,

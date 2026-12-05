@@ -132,3 +132,42 @@ test("club weekly task is fixed to Monday midnight", () => {
   assert.equal(body.run_time, null);
   assert.equal(body.options.clubStoreProfilesRequired, true);
 });
+
+test("weird-tower tasks keep the schedule selected by the user", () => {
+  const climb = module.uiTaskToServer({
+    name: "怪异塔爬塔",
+    runType: "cron",
+    cronExpression: "15 9 * * *",
+    selectedTasks: ["climbWeirdTower"],
+    selectedTokens: ["account-a"],
+    enabled: true,
+  });
+  assert.equal(climb.schedule_type, "cron");
+  assert.equal(climb.cron_expr, "15 9 * * *");
+  assert.equal(climb.run_time, null);
+
+  const maintain = module.uiTaskToServer({
+    name: "怪异塔收尾",
+    runType: "daily",
+    runTime: "20:35",
+    selectedTasks: ["batchUseAndMergeItems"],
+    selectedTokens: ["account-a"],
+    enabled: true,
+  });
+  assert.equal(maintain.schedule_type, "daily");
+  assert.equal(maintain.cron_expr, "35 20 * * *");
+  assert.equal(maintain.run_time, "20:35");
+});
+
+test("mixed tasks keep their custom schedule instead of applying a tower-only cadence", () => {
+  const mixed = module.uiTaskToServer({
+    name: "日常和怪异塔",
+    runType: "cron",
+    cronExpression: "15 8 * * *",
+    selectedTasks: ["startBatch", "climbWeirdTower"],
+    selectedTokens: ["account-a"],
+    enabled: true,
+  });
+  assert.equal(mixed.schedule_type, "cron");
+  assert.equal(mixed.cron_expr, "15 8 * * *");
+});

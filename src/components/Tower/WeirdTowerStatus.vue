@@ -164,7 +164,12 @@
 
       <button
         v-if="!isClimbing && !isUsingItems && !isMerging"
-        class="climb-button active"
+        class="climb-button"
+        :class="{
+          active: isWeirdTowerMaintenanceOpen,
+          disabled: !isWeirdTowerMaintenanceOpen,
+        }"
+        :disabled="!isWeirdTowerMaintenanceOpen"
         @click="startUseItems"
       >
         一键使用道具
@@ -175,7 +180,12 @@
 
       <button
         v-if="!isClimbing && !isUsingItems && !isMerging"
-        class="climb-button active"
+        class="climb-button"
+        :class="{
+          active: isWeirdTowerMaintenanceOpen,
+          disabled: !isWeirdTowerMaintenanceOpen,
+        }"
+        :disabled="!isWeirdTowerMaintenanceOpen"
         @click="autoMergeItems"
       >
         {{ isMerging ? "合成中..." : "一键合成" }}
@@ -196,6 +206,7 @@ import {
   MAX_WEIRD_TOWER_MAX_CLIMB,
   normalizeWeirdTowerMaxClimb,
 } from "@/utils/towerClimbLimit.js";
+import { calculateWeeklyActivityState } from "@/utils/weeklyActivity.js";
 
 let stopFlag = false;
 let stopItemFlag = false;
@@ -380,34 +391,28 @@ const confirmBuyEnergy = async () => {
   }
 };
 
-const getCurrentActivityWeek = computed(() => {
-  const now = new Date();
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
-  const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
-  const cycleDuration = 3 * weekDuration; // 三周期毫秒数
+const weeklyActivity = computed(() => calculateWeeklyActivityState(new Date()));
 
-  const elapsed = now - start;
-  if (elapsed < 0) return null; // 活动开始前
-
-  const cyclePosition = elapsed % cycleDuration;
-
-  if (cyclePosition < weekDuration) {
-    return "黑市周";
-  } else if (cyclePosition < 2 * weekDuration) {
-    return "招募周";
-  } else {
-    return "宝箱周";
-  }
-});
-
-const isWeirdTowerActivityOpen = computed(() => {
-  return getCurrentActivityWeek.value === "黑市周";
-});
+const isWeirdTowerActivityOpen = computed(
+  () => weeklyActivity.value.canClimbWeirdTower,
+);
+const isWeirdTowerClimbOpenNow = () =>
+  calculateWeeklyActivityState(new Date()).canClimbWeirdTower;
+const isWeirdTowerMaintenanceOpen = computed(
+  () => weeklyActivity.value.canMaintainWeirdTower,
+);
+const isWeirdTowerMaintenanceOpenNow = () =>
+  calculateWeeklyActivityState(new Date()).canMaintainWeirdTower;
 
 // 方法
 const startUseItems = async () => {
   if (!tokenStore.selectedToken) {
     message.warning("请先选择Token");
+    return;
+  }
+
+  if (!isWeirdTowerMaintenanceOpen.value) {
+    message.warning("怪异塔活动未开始或已结束");
     return;
   }
 
@@ -469,9 +474,14 @@ const startUseItems = async () => {
       `开始使用道具，剩余：${lotteryLeftCnt}，已用：${costTotalCnt}`,
     );
     let processedCount = 0;
+    let closedByWindow = false;
 
     // eslint-disable-next-line no-unmodified-loop-condition -- The Stop button changes this flag while awaited requests yield.
     while (lotteryLeftCnt > 0 && !stopItemFlag) {
+      if (!isWeirdTowerMaintenanceOpenNow()) {
+        closedByWindow = true;
+        break;
+      }
       let pos = {};
       if (costTotalCnt < 2) {
         pos = { gridX: 4, gridY: 5 };
@@ -499,17 +509,23 @@ const startUseItems = async () => {
       await new Promise((res) => setTimeout(res, 500));
     }
 
-    // 领取累计奖励
-    await tokenStore
-      .sendMessageWithPromise(
-        tokenId,
-        "mergebox_claimcostprogress",
-        { actType: 1 },
-        5000,
-      )
-      .catch(() => {});
+    if (!closedByWindow && isWeirdTowerMaintenanceOpenNow()) {
+      // 领取累计奖励
+      await tokenStore
+        .sendMessageWithPromise(
+          tokenId,
+          "mergebox_claimcostprogress",
+          { actType: 1 },
+          5000,
+        )
+        .catch(() => {});
+    }
 
-    message.success(`已使用道具 ${processedCount} 次`);
+    if (closedByWindow || !isWeirdTowerMaintenanceOpenNow()) {
+      message.warning(`怪异塔收尾窗口已结束，本次已使用 ${processedCount} 次`);
+    } else {
+      message.success(`已使用道具 ${processedCount} 次`);
+    }
     // 刷新一下
     await getTowerInfo();
   } catch (error) {
@@ -524,6 +540,10 @@ const startUseItems = async () => {
 };
 
 const autoMergeItems = async () => {
+  if (!isWeirdTowerMaintenanceOpen.value) {
+    message.warning("怪异塔活动未开始或已结束");
+    return;
+  }
   if (!tokenStore.selectedToken) {
     message.warning("请先选择Token");
     return;
@@ -551,9 +571,14 @@ const autoMergeItems = async () => {
 
     let loopCount = 0;
     const MAX_LOOPS = 20;
+    let closedByWindow = false;
 
     // eslint-disable-next-line no-unmodified-loop-condition -- The Stop button changes this flag while awaited requests yield.
     while (loopCount < MAX_LOOPS && !stopMergeFlag) {
+      if (!isWeirdTowerMaintenanceOpenNow()) {
+        closedByWindow = true;
+        break;
+      }
       loopCount++;
 
       // 获取当前信息
@@ -575,6 +600,10 @@ const autoMergeItems = async () => {
 
         for (const taskId in taskMap) {
           if (stopMergeFlag) break;
+          if (!isWeirdTowerMaintenanceOpenNow()) {
+            closedByWindow = true;
+            break;
+          }
           if (taskMap[taskId] !== 0 && !taskClaimMap[taskId]) {
             await tokenStore
               .sendMessageWithPromise(
@@ -642,6 +671,10 @@ const autoMergeItems = async () => {
         infoRes.mergeBox.taskMap["251212208"] !== 0;
 
       if (isLevel8OrAbove) {
+        if (!isWeirdTowerMaintenanceOpenNow()) {
+          closedByWindow = true;
+          break;
+        }
         // 8级以上使用智能合成
         await tokenStore.sendMessageWithPromise(
           tokenId,
@@ -658,6 +691,10 @@ const autoMergeItems = async () => {
           // 两两合成
           while (group.length >= 2) {
             if (stopMergeFlag) break;
+            if (!isWeirdTowerMaintenanceOpenNow()) {
+              closedByWindow = true;
+              break;
+            }
             const source = group.shift();
             const target = group.shift();
 
@@ -675,14 +712,20 @@ const autoMergeItems = async () => {
               .catch(() => {});
             await new Promise((res) => setTimeout(res, 300));
           }
+          if (closedByWindow) break;
         }
       }
 
+      if (closedByWindow) break;
       // 继续下一轮循环
       await new Promise((res) => setTimeout(res, 500));
     }
 
-    message.success("一键合成操作完成");
+    if (closedByWindow) {
+      message.warning("怪异塔收尾窗口已结束，后续合成已停止");
+    } else {
+      message.success("一键合成操作完成");
+    }
     // 刷新一下
     await getTowerInfo();
   } catch (error) {
@@ -738,6 +781,7 @@ const startTowerClimb = async () => {
 
     for (let i = 0; i < maxClimb; i++) {
       if (stopFlag) break;
+      if (!isWeirdTowerClimbOpenNow()) break;
 
       // 检查当前能量
       await getTowerInfo();
@@ -751,6 +795,7 @@ const startTowerClimb = async () => {
         {},
         5000,
       );
+      if (!isWeirdTowerClimbOpenNow()) break;
 
       // 执行战斗
       await tokenStore.sendMessageWithPromise(

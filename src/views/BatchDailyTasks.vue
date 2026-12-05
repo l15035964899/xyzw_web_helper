@@ -69,6 +69,9 @@
               </span>
               <span v-else class="schedule-empty">暂无定时任务</span>
             </div>
+            <div class="weekly-activity-status">
+              当前活动周：{{ weeklyActivityState?.weekLabel || "读取中" }}
+            </div>
             <div class="schedule-actions">
               <n-button type="primary" size="small" @click="openTaskModal">
                 新增定时任务
@@ -558,7 +561,7 @@
                   :disabled="
                     isRunning ||
                     selectedTokens.length === 0 ||
-                    !isWeirdTowerActivityOpen
+                    !isWeirdTowerMaintenanceOpen
                   "
                 >
                   一键怪异塔领取+使用+合成
@@ -3582,6 +3585,7 @@ import {
   loadServerSchedules,
   loadServerTaskLogs,
   loadServerTaskRuntime,
+  loadWeeklyActivityState,
   previewServerCron,
   requestBatchServer,
   runServerSchedule,
@@ -3761,6 +3765,7 @@ const getSortIcon = (field) => {
 };
 
 const tokens = computed(() => tokenStore.gameTokens);
+const weeklyActivityState = ref(null);
 const ismengjingActivityOpen = computed(() => {
   const day = new Date().getDay();
   return day === 0 || day === 1 || day === 3 || day === 4;
@@ -3781,38 +3786,13 @@ const isarenaActivityOpen = computed(() => {
   );
   return hour >= 6 && hour < 22;
 });
-const getCurrentActivityWeek = computed(() => {
-  const now = new Date();
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
-  const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
-  const cycleDuration = 3 * weekDuration; // 三周期毫秒数
 
-  const elapsed = now - start;
-  if (elapsed < 0) return null; // 活动开始前
-
-  const cyclePosition = elapsed % cycleDuration;
-
-  if (cyclePosition < weekDuration) {
-    return "黑市周";
-  } else if (cyclePosition < 2 * weekDuration) {
-    return "招募周";
-  } else {
-    return "宝箱周";
-  }
-});
-
-const isWeirdTowerActivityOpen = computed(() => {
-  if (getCurrentActivityWeek.value !== "黑市周") return false;
-
-  const now = new Date();
-  const day = now.getDay();
-  const hour = now.getHours();
-  // 如果是周五，必须在12点之后
-  if (day === 5) {
-    return hour >= 12;
-  }
-  return true;
-});
+const isWeirdTowerActivityOpen = computed(
+  () => weeklyActivityState.value?.canClimbWeirdTower === true,
+);
+const isWeirdTowerMaintenanceOpen = computed(
+  () => weeklyActivityState.value?.canMaintainWeirdTower === true,
+);
 
 const warGuessNowMs = ref(Date.now());
 const warGuessActivity = computed(() =>
@@ -4759,13 +4739,7 @@ const taskGroupDefinitions = [
   {
     name: "weirdTower",
     label: "怪异塔",
-    tasks: [
-      "climbWeirdTower",
-      "batchUseItems",
-      "batchMergeItems",
-      "batchUseAndMergeItems",
-      "batchClaimFreeEnergy",
-    ],
+    tasks: ["climbWeirdTower", "batchUseAndMergeItems"],
   },
   {
     name: "resource",
@@ -4975,6 +4949,14 @@ const openTaskRunLogs = async (task) => {
   taskRunLogType.value = "all";
   showTaskRunLogsModal.value = true;
   await loadTaskRunLogs();
+};
+
+const loadWeeklyActivityStatus = async () => {
+  try {
+    weeklyActivityState.value = await loadWeeklyActivityState();
+  } catch (error) {
+    console.error("Failed to load weekly activity state:", error);
+  }
 };
 
 // Load scheduled tasks from the server
@@ -5994,6 +5976,7 @@ onMounted(() => {
   $emit.on("token:refresh:waiting", handleTokenRefreshWaiting);
   window.addEventListener("xyzw:manual-lease-lost", handleManualLeaseLost);
   (async () => {
+    await loadWeeklyActivityStatus();
     await syncAccountsToNas({ quiet: true });
     await loadBatchSettings({ fromServer: true });
     const migrated = await migrateLegacyScheduledTasks();
@@ -6011,6 +5994,7 @@ onMounted(() => {
   });
   nextRunRefreshTimer = setInterval(() => {
     loadScheduledTasks().catch(() => {});
+    loadWeeklyActivityStatus();
   }, 60_000);
 });
 
@@ -7689,6 +7673,12 @@ const stopBatch = () => {
 .schedule-actions :deep(.n-button),
 .schedule-actions :deep(.n-upload) {
   width: 100%;
+}
+
+.weekly-activity-status {
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.4;
 }
 
 .token-item {

@@ -138,6 +138,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
 import { legacycolor as rawLegacyColor } from "@/utils/HeroList";
+import { calculateWeeklyActivityState } from "@/utils/weeklyActivity.js";
 
 defineProps<{ visible?: boolean; embedded?: boolean }>();
 
@@ -333,23 +334,8 @@ const wrenchFromItems = computed(() => getItemCount(items.value, 1026)); // 扳�
 const cheerCoinFromItems = computed(() => getItemCount(items.value, 2101)); // 助威币
 
 const getCurrentActivityWeek = computed(() => {
-  const now = new Date();
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
-  const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
-  const cycleDuration = 3 * weekDuration; // 三周期毫秒数
-
-  const elapsed = now - start;
-  if (elapsed < 0) return null; // 活动开始前
-
-  const cyclePosition = elapsed % cycleDuration;
-
-  if (cyclePosition < weekDuration) {
-    return "黑市周";
-  } else if (cyclePosition < 2 * weekDuration) {
-    return "招募周";
-  } else {
-    return "宝箱周";
-  }
+  const weeklyActivity = calculateWeeklyActivityState(new Date());
+  return weeklyActivity.weekKey === "none" ? null : weeklyActivity.weekLabel;
 });
 
 // 兼容旧字段（fishing.*）作为回退

@@ -1,6 +1,7 @@
 /**
  * WebSocket连接管理器
  */
+import { calculateWeeklyActivityState } from "../weeklyActivity.js";
 
 // 全局连接队列控制 - 限制并发连接数
 export const connectionQueue = { active: 0 };
@@ -183,24 +184,7 @@ export const getActivityStatus = () => {
   const day = now.getDay();
   const hour = now.getHours();
 
-  // 计算当前活动周
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
-  const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
-  const cycleDuration = 3 * weekDuration; // 三周期毫秒数
-
-  const elapsed = now - start;
-  let currentActivityWeek = null;
-
-  if (elapsed >= 0) {
-    const cyclePosition = elapsed % cycleDuration;
-    if (cyclePosition < weekDuration) {
-      currentActivityWeek = "黑市周";
-    } else if (cyclePosition < 2 * weekDuration) {
-      currentActivityWeek = "招募周";
-    } else {
-      currentActivityWeek = "宝箱周";
-    }
-  }
+  const weeklyActivity = calculateWeeklyActivityState(now);
 
   return {
     // 梦境活动开放 (周日、周一、周三、周四)
@@ -210,9 +194,11 @@ export const getActivityStatus = () => {
     // 竞技场活动开放 (6点到22点)
     isarenaActivityOpen: hour >= 6 && hour < 22,
     // 当前活动周
-    currentActivityWeek,
+    currentActivityWeek:
+      weeklyActivity.weekKey === "none" ? null : weeklyActivity.weekLabel,
     // 怪异塔活动开放 (黑市周)
-    isWeirdTowerActivityOpen: currentActivityWeek === "黑市周",
+    isWeirdTowerActivityOpen: weeklyActivity.canClimbWeirdTower,
+    weeklyActivity,
   };
 };
 

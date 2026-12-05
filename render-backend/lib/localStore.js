@@ -147,6 +147,11 @@ export function createLocalStore({ dataDir }) {
   );
   const nightmareRunsFile = path.join(root, "nightmare-runs.json");
   const pushingRunsFile = path.join(root, "pushing-runs.json");
+  const weeklyActivityConfigFile = path.join(
+    root,
+    "weekly-activity-config.json",
+  );
+  const weeklyActivityStateFile = path.join(root, "weekly-activity-state.json");
   let writeQueue = Promise.resolve();
 
   async function readJson(file, fallback) {
@@ -545,6 +550,45 @@ export function createLocalStore({ dataDir }) {
     });
   }
 
+  async function getWeeklyActivityConfig() {
+    const value = await readJson(weeklyActivityConfigFile, null);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value
+      : null;
+  }
+
+  async function saveWeeklyActivityConfig(config = {}) {
+    return mutate(async () => {
+      const value =
+        config && typeof config === "object" && !Array.isArray(config)
+          ? config
+          : {};
+      await writeJson(weeklyActivityConfigFile, value);
+      return value;
+    });
+  }
+
+  async function getWeeklyActivityState() {
+    const value = await readJson(weeklyActivityStateFile, null);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value
+      : null;
+  }
+
+  async function saveWeeklyActivityState(state = {}) {
+    return mutate(async () => {
+      const value =
+        state && typeof state === "object" && !Array.isArray(state)
+          ? {
+              ...state,
+              updatedAt: state.updatedAt || new Date().toISOString(),
+            }
+          : {};
+      await writeJson(weeklyActivityStateFile, value);
+      return value;
+    });
+  }
+
   return {
     kind: "local",
     root,
@@ -575,6 +619,10 @@ export function createLocalStore({ dataDir }) {
     getPushingRunState,
     savePushingRunState,
     deletePushingRunState,
+    getWeeklyActivityConfig,
+    saveWeeklyActivityConfig,
+    getWeeklyActivityState,
+    saveWeeklyActivityState,
     appendTaskLog,
     appendTaskLogs,
     listTaskLogs,

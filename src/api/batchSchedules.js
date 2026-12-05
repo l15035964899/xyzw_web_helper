@@ -109,10 +109,12 @@ export function serverTaskToUi(task = {}) {
 export function uiTaskToServer(task, { existingOptions = {} } = {}) {
   const isNightmareSequence =
     task.selectedTasks?.includes("nightmareChallenge");
-  const isMonthlyClubStore =
-    task.selectedTasks?.includes("clubMonthlyStorePurchase");
-  const isWeeklyClubStore =
-    task.selectedTasks?.includes("clubWeeklyStorePurchase");
+  const isMonthlyClubStore = task.selectedTasks?.includes(
+    "clubMonthlyStorePurchase",
+  );
+  const isWeeklyClubStore = task.selectedTasks?.includes(
+    "clubWeeklyStorePurchase",
+  );
   const clubStoreSchedule =
     isMonthlyClubStore === isWeeklyClubStore
       ? null
@@ -264,6 +266,20 @@ export async function saveServerBatchSettings(
 
 export async function loadServerTaskRuntime(request = requestBatchServer) {
   return request("/api/tasks/runtime");
+}
+
+export async function loadWeeklyActivityState(request = requestBatchServer) {
+  return request("/api/weekly-activity/state");
+}
+
+export async function refreshWeeklyActivityState(
+  { verifyGame = false } = {},
+  request = requestBatchServer,
+) {
+  return request("/api/weekly-activity/refresh", {
+    method: "POST",
+    body: { verify_game: Boolean(verifyGame) },
+  });
 }
 
 export async function loadServerTaskLogs(

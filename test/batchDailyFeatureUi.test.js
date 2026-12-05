@@ -10,6 +10,18 @@ const tasksArena = await readFile(
   new URL("../src/utils/batch/tasksArena.js", import.meta.url),
   "utf8",
 );
+const weirdTower = await readFile(
+  new URL("../src/components/Tower/WeirdTowerStatus.vue", import.meta.url),
+  "utf8",
+);
+const identityCard = await readFile(
+  new URL("../src/components/Common/IdentityCard.vue", import.meta.url),
+  "utf8",
+);
+const batchConstants = await readFile(
+  new URL("../src/utils/batch/constants.js", import.meta.url),
+  "utf8",
+);
 
 test("batch daily exposes arena ticket clearing with a 100-fight limit", () => {
   assert.match(batchDaily, /@click="showArenaClearModal = true"/);
@@ -108,4 +120,43 @@ test("weird tower quick actions are consolidated and capped at 400 climbs", () =
   assert.doesNotMatch(batchDaily, /@click="batchUseItems"/);
   assert.doesNotMatch(batchDaily, /@click="batchMergeItems"/);
   assert.doesNotMatch(batchDaily, /@click="batchClaimFreeEnergy"/);
+});
+
+test("batch daily displays the server weekly state and gates tower actions separately", () => {
+  assert.match(batchDaily, /当前活动周：\{\{ weeklyActivityState\?\.weekLabel/);
+  assert.match(batchDaily, /loadWeeklyActivityState/);
+  assert.doesNotMatch(batchDaily, /requestWeeklyActivityRefresh/);
+  assert.doesNotMatch(batchDaily, /上一期怪异塔：/);
+  assert.doesNotMatch(batchDaily, /怪异塔收尾截止/);
+  assert.doesNotMatch(batchDaily, /周期与游戏一致/);
+  assert.doesNotMatch(batchDaily, /立即刷新/);
+  assert.match(
+    batchDaily,
+    /@click="climbWeirdTower"[\s\S]*?!isWeirdTowerActivityOpen/,
+  );
+  assert.match(
+    batchDaily,
+    /@click="batchUseAndMergeItems"[\s\S]*?!isWeirdTowerMaintenanceOpen/,
+  );
+});
+
+test("task picker removes duplicate weird-tower sub-actions", () => {
+  assert.doesNotMatch(batchDaily, /"batchUseItems"/);
+  assert.doesNotMatch(batchDaily, /"batchMergeItems"/);
+  assert.doesNotMatch(batchDaily, /"batchClaimFreeEnergy"/);
+  assert.doesNotMatch(batchConstants, /value: "batchUseItems"/);
+  assert.doesNotMatch(batchConstants, /value: "batchMergeItems"/);
+  assert.doesNotMatch(batchConstants, /value: "batchClaimFreeEnergy"/);
+});
+
+test("single-account weekly state uses the shared calendar and separates tower maintenance", () => {
+  assert.match(weirdTower, /calculateWeeklyActivityState/);
+  assert.match(weirdTower, /isWeirdTowerMaintenanceOpen/);
+  assert.match(
+    weirdTower,
+    /:disabled="!isWeirdTowerMaintenanceOpen"[\s\S]*?@click="startUseItems"/,
+  );
+  assert.doesNotMatch(weirdTower, /2025-12-12T12:00:00/);
+  assert.match(identityCard, /calculateWeeklyActivityState/);
+  assert.doesNotMatch(identityCard, /2025-12-12T12:00:00/);
 });

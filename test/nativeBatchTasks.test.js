@@ -7,18 +7,28 @@ import {
   runNativeBatchTask,
 } from "../render-backend/lib/nativeBatchTasks.js";
 import { availableTasks } from "../src/utils/batch/constants.js";
+import { calculateWeeklyActivityState } from "../src/utils/weeklyActivity.js";
 
 function token() {
   return { id: "account-a", name: "测试账号" };
 }
 
-test("server task picker contains every native scheduled batch task", () => {
+test("server task picker exposes only active native choices while keeping removed choices executable", () => {
   assert.deepEqual(
     new Set(Object.keys(NATIVE_TASK_CATALOG)),
     new Set(availableTasks.map(({ value }) => value)),
   );
   const definitions = createNativeTaskDefinitions();
-  assert.equal(Object.keys(definitions).length, availableTasks.length);
+  assert.equal(Object.keys(definitions).length, availableTasks.length + 3);
+  for (const hiddenKey of [
+    "batchClaimFreeEnergy",
+    "batchUseItems",
+    "batchMergeItems",
+  ]) {
+    assert.equal(Object.hasOwn(NATIVE_TASK_CATALOG, hiddenKey), false);
+    assert.equal(definitions[hiddenKey].hiddenFromPicker, true);
+    assert.equal(typeof definitions[hiddenKey].run, "function");
+  }
   assert.ok(
     Object.values(definitions).every(
       (definition) =>
@@ -255,6 +265,29 @@ test("weird tower aggregate skips accounts whose module is closed", async () => 
   assert.equal(results[0].status, "warning");
   assert.match(results[0].message, /模块未开启/);
   assert.deepEqual(calls, ["mergebox_getinfo"]);
+});
+
+test("native weird tower tasks honor the server weekly gate per subtask", async () => {
+  const calls = [];
+  const client = {
+    async sendWithPromise(cmd) {
+      calls.push(cmd);
+      return {};
+    },
+  };
+  const state = calculateWeeklyActivityState(
+    new Date("2026-12-18T12:10:00+08:00"),
+  );
+  const results = await runNativeBatchTask("batchUseAndMergeItems", client, {
+    token: token(),
+    task: { options: {} },
+    weeklyActivityState: state,
+  });
+  assert.deepEqual(calls, []);
+  assert.equal(results[0].success, true);
+  assert.equal(results[0].status, "info");
+  assert.equal(results[0].skipped, true);
+  assert.match(results[0].message, /不是江湖黑市周/);
 });
 
 test("weird tower aggregate merges when the board is full and continues", async () => {

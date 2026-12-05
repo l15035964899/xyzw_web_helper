@@ -153,6 +153,25 @@ test("local store persists tokens, tasks and task logs", async (t) => {
     (await reloaded.getPushingRunState("push-run-a")).status,
     "running",
   );
+
+  await store.saveWeeklyActivityConfig({
+    timezone: "Asia/Shanghai",
+    anchorAt: "2026-12-04T00:00:00+08:00",
+    anchorWeek: "black_market",
+    rotation: ["black_market", "recruit", "box"],
+    weekDays: 7,
+    cycleDays: 21,
+  });
+  await store.saveWeeklyActivityState({
+    weekKey: "black_market",
+    towerPhase: "climb",
+    updatedAt: "2026-12-04T12:05:00+08:00",
+  });
+  assert.equal(
+    (await reloaded.getWeeklyActivityConfig()).anchorWeek,
+    "black_market",
+  );
+  assert.equal((await reloaded.getWeeklyActivityState()).towerPhase, "climb");
 });
 
 test("local store keeps the newest token session and private BIN credentials", async (t) => {

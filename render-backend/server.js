@@ -75,6 +75,11 @@ import {
   createTokenRefreshManager,
   refreshCredentialAndUpdateToken,
 } from "./lib/tokenRefresh.js";
+import {
+  splitWeeklyTaskKeys,
+  WeeklyActivityStateStore,
+  WEIRD_TOWER_TASK_PHASES,
+} from "./lib/weeklyActivityState.js";
 
 dotenv.config();
 process.env.TZ = process.env.TZ || "Asia/Shanghai";
@@ -141,6 +146,7 @@ app.use(express.json({ limit: "2mb" }));
 
 // ==================== 数据存储 ====================
 const dataStore = createDataStore(process.env);
+const weeklyActivityStateStore = new WeeklyActivityStateStore({ dataStore });
 
 // ==================== 任务定义 ====================
 const LEGACY_TASK_DEFINITIONS = {
@@ -971,15 +977,15 @@ async function runNightmareLotteryAfterChallenge({
   source,
 }) {
   const settings = normalizeNightmareLotterySettings(lotterySettings);
-  if (!settings.enabled) return { skipped: true, hadErrors: false, accounts: [] };
+  if (!settings.enabled)
+    return { skipped: true, hadErrors: false, accounts: [] };
   const accountIds = [
     ...new Set(
-      teams.flatMap((team) =>
-        getNightmareTeamAccountIds(team).map(String),
-      ),
+      teams.flatMap((team) => getNightmareTeamAccountIds(team).map(String)),
     ),
   ];
-  if (accountIds.length === 0) return { skipped: true, hadErrors: false, accounts: [] };
+  if (accountIds.length === 0)
+    return { skipped: true, hadErrors: false, accounts: [] };
   const accountSet = new Set(accountIds);
   const tokens = (await dataStore.listTokens()).filter((token) =>
     accountSet.has(String(token.id)),
@@ -1015,8 +1021,7 @@ async function runNightmareLotteryAfterChallenge({
       client = connected.client;
       const expectedRoleId = expectedRoleIdFromToken(connected.token);
       const result = await runNightmareLottery(
-        (cmd, params, timeout) =>
-          client.sendWithPromise(cmd, params, timeout),
+        (cmd, params, timeout) => client.sendWithPromise(cmd, params, timeout),
         {
           roleId: Number(expectedRoleId || connected.token.roleId) || 0,
           expectedRoleId,
@@ -1136,6 +1141,87 @@ const pushSessionManager = new PushSessionManager({
     );
   },
 });
+
+async function refreshWeeklyActivityState({
+  verifyGame = false,
+  source = "manual",
+} = {}) {
+  let state = await weeklyActivityStateStore.snapshot();
+  if (!verifyGame || state.activityPhase !== "active") return state;
+
+  const tokens = await loadTokens();
+  const token = tokens[0];
+  if (!token) {
+    return weeklyActivityStateStore.verificationUnavailable(
+      new Error("没有可用于周常校验的启用账号"),
+      { tokenName: null },
+    );
+  }
+
+  const lockTaskId = `weekly-activity-refresh:${source}`;
+  if (tokenLockQueue.isLocked(token.id)) {
+    return weeklyActivityStateStore.verificationUnavailable(
+      new Error("首个启用账号正被其他任务占用"),
+      { tokenId: token.id, tokenName: token.name },
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort("等待周常校验账号锁超时");
+  }, 8_000);
+  let client = null;
+  try {
+    await tokenLockQueue.acquire(token.id, lockTaskId, {
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    client = gameClientForToken(token);
+    await withTimeout(client.connect(12_000), 15_000, "连接周常校验账号");
+    const roleResponse = await withTimeout(
+      client.sendWithPromise("role_getroleinfo", {}, 8_000),
+      10_000,
+      "读取周常校验角色",
+    );
+    const expectedRoleId = expectedRoleIdFromToken(token);
+    if (expectedRoleId) {
+      verifyTokenRoleIdentity(token, roleResponse);
+    }
+    const activityResponse = await withTimeout(
+      client.sendWithPromise("activity_get", {}, 8_000),
+      10_000,
+      "读取游戏周常活动",
+    );
+    state = await weeklyActivityStateStore.verify(activityResponse, {
+      tokenId: token.id,
+      tokenName: token.name,
+      source: "game",
+    });
+    addLog(
+      state.gameVerification.status === "matched" ? "INFO" : "WARN",
+      "weeklyActivity",
+      `周常游戏校验（${source}）：${state.gameVerification.message}`,
+      { tokenId: token.id },
+    );
+    return state;
+  } catch (error) {
+    state = await weeklyActivityStateStore.verificationUnavailable(error, {
+      tokenId: token.id,
+      tokenName: token.name,
+    });
+    addLog(
+      "WARN",
+      "weeklyActivity",
+      `周常游戏校验失败（${source}）：${state.gameVerification.message}`,
+      { tokenId: token.id },
+    );
+    return state;
+  } finally {
+    clearTimeout(timer);
+    client?.disconnect();
+    tokenLockQueue.release(token.id, lockTaskId);
+  }
+}
 
 async function executeTask(task, { source = "nas", retryAttempt = 0 } = {}) {
   if (!task?.id) throw new Error("任务缺少 id");
@@ -1398,7 +1484,7 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
     return;
   }
 
-  const taskDefinitions = [];
+  let taskDefinitions = [];
   for (const key of taskKeys) {
     const taskDef = TASK_DEFINITIONS[key];
     if (!taskDef) {
@@ -1419,6 +1505,50 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
       source,
     });
     return;
+  }
+
+  let weeklyActivityState = null;
+  try {
+    weeklyActivityState = await weeklyActivityStateStore.snapshot();
+  } catch (error) {
+    await addTaskRunLog(
+      `读取服务器周常状态失败，怪异塔任务将安全跳过：${error.message}`,
+      { type: "warning", taskType: "weeklyActivity", runId, source },
+    );
+  }
+  const requestedTaskKeys = taskDefinitions.map(({ key }) => key);
+  const weeklyGate = splitWeeklyTaskKeys(
+    requestedTaskKeys,
+    weeklyActivityState || {},
+  );
+  for (const skipped of weeklyGate.skipped) {
+    await addTaskRunLog(`${skipped.reason}（${skipped.key}）`, {
+      type: "info",
+      taskType: "weeklyActivityGate",
+      runId,
+      source,
+    });
+  }
+  if (weeklyGate.skipped.length > 0) {
+    const allowedKeys = new Set(weeklyGate.allowed);
+    taskDefinitions = taskDefinitions.filter(({ key }) => allowedKeys.has(key));
+  }
+  if (taskDefinitions.length === 0) {
+    await addTaskRunLog(
+      "当前周常窗口不允许执行所选怪异塔任务，已在获取账号锁和连接前跳过",
+      {
+        type: "info",
+        taskType: "weeklyActivityGate",
+        runId,
+        source,
+      },
+    );
+    return {
+      hadErrors: false,
+      failedTokenIds: [],
+      deferredTokenIds: [],
+      skippedReason: "weekly_activity_closed",
+    };
   }
 
   const allTokens = await loadTokens();
@@ -1634,9 +1764,7 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           8000,
         );
       } catch (e) {
-        const repaired = await repairAndRetry(
-          `获取角色信息失败：${e.message}`,
-        );
+        const repaired = await repairAndRetry(`获取角色信息失败：${e.message}`);
         if (repaired) return repaired;
         if (expectedRoleId) {
           hadErrors = true;
@@ -1789,12 +1917,90 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           );
         }
       }
+
+      const weirdTowerTaskKeys = new Set(
+        taskDefinitions
+          .map(({ key }) => key)
+          .filter((key) => WEIRD_TOWER_TASK_PHASES[key]),
+      );
+      const blockedWeirdTowerKeys = new Set();
+      if (weirdTowerTaskKeys.size > 0) {
+        try {
+          const activityResponse = await withTimeout(
+            client.sendWithPromise("activity_get", {}, 8_000),
+            10_000,
+            "校验游戏周常活动",
+          );
+          weeklyActivityState = await weeklyActivityStateStore.verify(
+            activityResponse,
+            {
+              tokenId: token.id,
+              tokenName: token.name,
+              source: "game",
+            },
+          );
+          if (weeklyActivityState.gameVerification.status === "mismatch") {
+            for (const key of weirdTowerTaskKeys) {
+              blockedWeirdTowerKeys.add(key);
+            }
+            await addTaskRunLog(
+              `${token.name}: ${weeklyActivityState.gameVerification.message}，已停止怪异塔写操作`,
+              {
+                type: "warning",
+                taskType: "weeklyActivityVerification",
+                token,
+                runId,
+                source,
+              },
+            );
+          }
+        } catch (error) {
+          for (const key of weirdTowerTaskKeys) {
+            blockedWeirdTowerKeys.add(key);
+          }
+          if (taskDefinitions.length === weirdTowerTaskKeys.size) {
+            hadErrors = true;
+          }
+          await addTaskRunLog(
+            `${token.name}: 无法通过 activity_get 校验周常状态，已停止怪异塔写操作：${error.message}`,
+            {
+              type: "error",
+              taskType: "weeklyActivityVerification",
+              token,
+              runId,
+              source,
+            },
+          );
+        }
+      }
       await sleep(500);
 
       for (const { key, taskDef } of taskDefinitions) {
         try {
+          if (weirdTowerTaskKeys.has(key)) {
+            if (blockedWeirdTowerKeys.has(key)) continue;
+            weeklyActivityState = await weeklyActivityStateStore.snapshot();
+            const dynamicGate = splitWeeklyTaskKeys([key], weeklyActivityState);
+            if (dynamicGate.skipped.length > 0) {
+              await addTaskRunLog(
+                `${token.name}: ${dynamicGate.skipped[0].reason}`,
+                {
+                  type: "info",
+                  taskType: "weeklyActivityGate",
+                  token,
+                  runId,
+                  source,
+                },
+              );
+              continue;
+            }
+          }
           const cmdResults = taskDef.run
-            ? await taskDef.run(client, { token, task })
+            ? await taskDef.run(client, {
+                token,
+                task,
+                weeklyActivityState,
+              })
             : await client.executeBatch(taskDef.commands, 800);
 
           for (const result of cmdResults) {
@@ -2402,9 +2608,59 @@ async function init() {
   );
 
   await dataStore.init();
+  const initialWeeklyState = await weeklyActivityStateStore.initialize();
+  addLog(
+    "INFO",
+    "weeklyActivity",
+    `周常状态：${initialWeeklyState.weekLabel}，活动阶段 ${initialWeeklyState.activityPhase}，怪异塔阶段 ${initialWeeklyState.towerPhase}`,
+  );
   await pushSessionManager.restore();
   await schedulePausedNightmareResumes();
   await registerAllCrons();
+
+  cron.schedule(
+    "5 0 * * 5",
+    async () => {
+      try {
+        const state = await refreshWeeklyActivityState({
+          verifyGame: false,
+          source: "friday-midnight",
+        });
+        addLog(
+          "INFO",
+          "weeklyActivity",
+          `周五 00:05 周常刷新：${state.weekLabel}，怪异塔 ${state.towerPhase}`,
+        );
+      } catch (error) {
+        addLog("ERROR", "weeklyActivity", `周五 00:05 周常刷新失败`, {
+          error: error.message,
+        });
+      }
+    },
+    { timezone: "Asia/Shanghai" },
+  );
+
+  cron.schedule(
+    "5 12 * * 5",
+    async () => {
+      try {
+        const state = await refreshWeeklyActivityState({
+          verifyGame: true,
+          source: "friday-noon",
+        });
+        addLog(
+          "INFO",
+          "weeklyActivity",
+          `周五 12:05 周常刷新：${state.weekLabel}，游戏校验 ${state.gameVerification.status}`,
+        );
+      } catch (error) {
+        addLog("ERROR", "weeklyActivity", `周五 12:05 周常刷新失败`, {
+          error: error.message,
+        });
+      }
+    },
+    { timezone: "Asia/Shanghai" },
+  );
 
   // 每天上海时间 00:00 删除前天及更早的日志，保留今天和昨天。
   cron.schedule(
@@ -2480,6 +2736,26 @@ app.patch("/api/batch-settings", async (req, res) => {
     res.json(await dataStore.updateBatchSettings(req.body));
   } catch (error) {
     res.status(400).json({ error: error.message });
+  }
+});
+
+app.get("/api/weekly-activity/state", async (req, res) => {
+  try {
+    res.json(await weeklyActivityStateStore.snapshot({ persist: false }));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/weekly-activity/refresh", async (req, res) => {
+  try {
+    const state = await refreshWeeklyActivityState({
+      verifyGame: Boolean(req.body?.verify_game),
+      source: "api",
+    });
+    res.json(state);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
   }
 });
 

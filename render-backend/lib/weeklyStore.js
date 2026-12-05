@@ -34,7 +34,7 @@ export const WEEKLY_STORE_PROTOCOLS = Object.freeze([
     ]),
   },
   {
-    key: "blackMarket",
+    key: "black_market",
     label: "江湖黑市周",
     detectionActivityIds: Object.freeze([9]),
     claims: Object.freeze([
@@ -90,6 +90,10 @@ function activityList(root) {
   return [];
 }
 
+export function getWeeklyActivityEntries(response) {
+  return activityList(activityRoot(response));
+}
+
 /**
  * Detect the active weekly activity that has its own limited-time store.
  *
@@ -98,7 +102,7 @@ function activityList(root) {
  */
 export function detectWeeklyStoreState(response) {
   const root = activityRoot(response);
-  const activities = activityList(root);
+  const activities = getWeeklyActivityEntries(response);
   const weeklyProtocol = WEEKLY_STORE_PROTOCOLS.find((candidate) =>
     candidate.detectionActivityIds.some((activityId) =>
       activities.some((activity) => Number(activity?.id) === activityId),
@@ -107,6 +111,7 @@ export function detectWeeklyStoreState(response) {
 
   if (!weeklyProtocol) {
     return {
+      key: null,
       supported: false,
       active: false,
       complete: false,
@@ -137,6 +142,7 @@ export function detectWeeklyStoreState(response) {
   const activeClaims = claims.filter((claim) => claim.active);
 
   return {
+    key: weeklyProtocol.key,
     supported: true,
     active: activeClaims.length > 0,
     complete:

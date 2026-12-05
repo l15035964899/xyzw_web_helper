@@ -16,6 +16,8 @@ function createSupabaseStore(url, key) {
   let batchSettingsInitialized = false;
   const nightmareRunStates = {};
   const pushingRunStates = {};
+  let weeklyActivityConfig = null;
+  let weeklyActivityState = null;
 
   async function listTokens({ enabledOnly = false } = {}) {
     let query = supabase.from("tokens").select("*").order("created_at");
@@ -206,6 +208,29 @@ function createSupabaseStore(url, key) {
     return true;
   }
 
+  async function getWeeklyActivityConfig() {
+    return weeklyActivityConfig ? { ...weeklyActivityConfig } : null;
+  }
+
+  async function saveWeeklyActivityConfig(config = {}) {
+    weeklyActivityConfig = {
+      ...config,
+    };
+    return { ...weeklyActivityConfig };
+  }
+
+  async function getWeeklyActivityState() {
+    return weeklyActivityState ? { ...weeklyActivityState } : null;
+  }
+
+  async function saveWeeklyActivityState(state = {}) {
+    weeklyActivityState = {
+      ...state,
+      updatedAt: state.updatedAt || new Date().toISOString(),
+    };
+    return { ...weeklyActivityState };
+  }
+
   return {
     kind: "supabase",
     init: async () => {},
@@ -230,6 +255,10 @@ function createSupabaseStore(url, key) {
     getPushingRunState,
     savePushingRunState,
     deletePushingRunState,
+    getWeeklyActivityConfig,
+    saveWeeklyActivityConfig,
+    getWeeklyActivityState,
+    saveWeeklyActivityState,
     appendTaskLog,
     appendTaskLogs,
     listTaskLogs,

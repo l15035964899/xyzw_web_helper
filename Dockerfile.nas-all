@@ -28,6 +28,7 @@ COPY render-backend/package.json render-backend/package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY render-backend/ ./
+COPY src/utils/weeklyActivity.js /src/utils/weeklyActivity.js
 COPY --from=frontend /src/dist ./public
 
 RUN mkdir -p /data
