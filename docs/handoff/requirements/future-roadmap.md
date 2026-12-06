@@ -89,3 +89,21 @@ WebSocket 网络稳定性和回滚。
 - 完成单账号安全任务、任务数量和账号锁验收。
 
 完整评估见 [server-deployment.md](server-deployment.md)。
+
+## 7. 自动十殿建队响应丢失恢复
+
+状态：待实现，优先级高。
+
+问题：`matchteam_create` 发出后 WebSocket 可能以 `1006` 异常关闭。当前代码因无法判断
+队伍是否创建成功，会把整支序列标记为 `stopped`，导致后续队伍不执行。
+
+目标：
+
+- 重新连接后先读取 `matchteam_getroleteaminfo` 核对真实队伍。
+- 已创建则复用，不重复建房。
+- 未创建则重新发送 `matchteam_create`，最多 3 次。
+- 连续失败才停止序列，并保存异常状态供后续排查。
+- 每次恢复结束后都必须释放全局闸门。
+
+详细事故证据、原因分析和验收场景见
+[auto-nightmare.md](auto-nightmare.md#92-建队请求响应丢失恢复)。
