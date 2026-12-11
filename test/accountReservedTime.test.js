@@ -29,20 +29,20 @@ test("Saturday salt-field reservation defers tasks from 20:00 until 21:00", () =
   );
 });
 
-test("Sunday peach-garden reservation defers tasks from 20:00 until 20:30", () => {
+test("Sunday peach-garden reservation defers tasks from 20:00 until 21:00", () => {
   const start = getAccountReservedDelay(at("2026-12-06T20:00:00.000"));
-  assert.equal(start.delayMs, 30 * 60 * 1000);
+  assert.equal(start.delayMs, 60 * 60 * 1000);
   assert.equal(start.label, "周日蟠桃");
   assert.equal(
     start.resumeAt.toISOString(),
-    at("2026-12-06T20:30:00.000").toISOString(),
+    at("2026-12-06T21:00:00.000").toISOString(),
   );
   assert.equal(
-    getAccountReservedDelay(at("2026-12-06T20:29:59.999")).delayMs,
+    getAccountReservedDelay(at("2026-12-06T20:59:59.999")).delayMs,
     1,
   );
   assert.equal(
-    getAccountReservedDelay(at("2026-12-06T20:30:00.000")).delayMs,
+    getAccountReservedDelay(at("2026-12-06T21:00:00.000")).delayMs,
     0,
   );
   assert.equal(

@@ -8,7 +8,7 @@ const RESERVED_WINDOWS = Object.freeze([
   Object.freeze({
     weekday: "Sun",
     startMinute: 20 * 60,
-    endMinute: 20 * 60 + 30,
+    endMinute: 21 * 60,
     label: "周日蟠桃",
   }),
 ]);
