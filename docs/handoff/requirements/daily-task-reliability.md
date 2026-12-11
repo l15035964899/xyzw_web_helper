@@ -1,7 +1,7 @@
 # 日常任务可靠性设计
 
 > 状态：已完成主要修复；竞技场清票和怪异塔批量入口已接入服务器定时任务
-> 交接同步：2026-12-05 CST
+> 交接同步：2026-12-11 CST
 > 清票实现提交：`3e40df5`
 > 目标：按服务器实际状态补差，不重复消耗资源
 
@@ -172,6 +172,79 @@ test/weeklyActivityScheduler.test.js
 test/weeklyActivitySchedulerServer.test.js
 ```
 
+## 6.3 一键答题
+
+- 每题必须等待服务器回包后才发送下一题，不能只发送本地队列然后判定成功。
+- 软件层不限制每天答题轮数；只要游戏继续返回题目，就持续尝试到本周达到
+  10 道或游戏返回 `3100080 今日答题次数已用完`。
+- 游戏返回 `3100080` 时写入 `data/study-retry-state.json`，记录账号、
+  当日实际次数、最高答对数和次日重试日期，当天后续触发不再发送
+  `study_startgame`。
+- 上海时间每天 `08:30` 自动扫描次日待补答账号；同一周内持续补答，周切换后
+  旧记录不再进入队列。
+- `GET /api/study-retry/status` 返回当前日期、周键、软件答题上限（当前已取消）、
+  待补答账号和完整账号状态。
+- 批量日常“一键答题”按钮改为调用 `POST /api/study/run`，由服务器执行并共享
+  游戏次数与次日重试状态；不能再走旧的浏览器直连答题分支。
+- 全部作答后重新读取 `role_getroleinfo`，以
+  `role.study.maxCorrectNum >= 10` 且 `beginTime` 属于上海时区本周作为完成条件。
+- 最高答对战果不足 10 道时返回 `success: false`、`deferred: true`，保留待继续状态。
+- 中途连接关闭立即停止答题，不能静默丢弃后续答案，也不能继续领取完成奖励。
+- 自动定时来源的失败或未完成答题允许在同任务中延时重试一次；只有任务全部
+  子项都属于幂等安全任务时才启用，避免混合答题与招募、战斗等任务时重复消耗。
+- 题库匹配不到答案时停止并记录题目，不再默认选择选项 `1`。
+- 未匹配题目按标准化文本去重写入 `data/study-unmatched-questions.json`，
+  记录出现次数、首次/最近出现时间、最近账号、任务和来源。
+- `GET /api/study/unmatched-questions` 可直接读取待复核题目列表。
+- 已经完成的周答题再次执行时直接跳过，不重复作答或领取奖励。
+- 2026-12-08 已部署镜像
+  `ghcr.io/l15035964899/xyzw-nas-all:d33ae33-study-review-20261208-r1`；
+  容器 `healthy`、重启次数 `0`，无运行任务、手动租约或账号锁。
+
+代码：
+
+```text
+render-backend/lib/nativeBatchTasks.js
+render-backend/lib/taskRetry.js
+src/stores/events/study.ts
+src/stores/tokenStore.ts
+src/components/cards/StudyChallengeCard.vue
+src/utils/batch/tasksHangUp.js
+render-backend/lib/studyRetryState.js
+render-backend/lib/studyQuestionReview.js
+```
+
+验证：
+
+```text
+test/nativeBatchTasks.test.js
+test/taskRetry.test.js
+test/studyRetryState.test.js
+test/studyRetrySchedulerServer.test.js
+test/studyQuestionReview.test.js
+```
+
+### 6.4 积分奖励 `200020` 回读复核
+
+日常或周常积分奖励返回 `200020` 时，不重发领奖请求。立即重新读取
+`role_getroleinfo`：
+
+- 对应 `dailyReward[rewardId]` 或 `weekReward[rewardId]` 已为 `true`：
+  记录 warning，按成功继续，不增加失败或待继续数量。
+- 回读后仍未领取：保留原始失败，继续计为失败和待继续。
+- 回读失败或连接已变化：停止本次执行，等待下次重新读取服务器状态。
+
+2026-12-11 已部署镜像
+`ghcr.io/l15035964899/xyzw-nas-all:d33ae33-weekly-ui-20261211-r1`。
+部署后容器 `healthy`、重启次数 `0`；12 个账号正常加载，15 个 Cron 启用，
+没有运行任务、手动租约、推图会话或账号锁。
+
+验证：
+
+```text
+test/dailyTaskRunner.test.js
+```
+
 ## 7. 可预期跳过
 
 以下返回通常属于业务状态，不是系统故障：
@@ -206,7 +279,7 @@ test/weeklyActivitySchedulerServer.test.js
 | --- | --- | --- |
 | `400122` | 开箱数量/库存拒绝 | 保留任务待继续，不更换箱子规避 |
 | `400010` | 物品不足 | 记录并保留 |
-| `200020` | 临时服务器问题 | 不盲目重试领奖 |
+| `200020` | 临时服务器问题 | 日常/周常积分领奖后回读角色；已落账按成功，不重发领奖 |
 | `200750` | 战斗版本无效 | 重新读取最新版本 |
 | `12400160` | 尚未开始收集 | 先开始功法残卷 |
 | `1100010` | 本周限购已领取 | 对应活动按 warning |

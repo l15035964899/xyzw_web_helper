@@ -1,14 +1,18 @@
 # XYZW 服务器自动化整体交接方案
 
-> 更新时间：2026-12-05 CST
+> 更新时间：2026-12-11 CST
 > 适用对象：第一次接手本项目的开发者或新会话
 > 当前分支：`main`
-> 本次功能基线：`de5c486`、`c4fdc2b`
-> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:4dc50a3-reserved-windows-20261205-r4`
+> 本次功能基线：`de5c486`、`c4fdc2b`、`b663a0d`；十殿恢复优化位于当前工作区
+> 最近部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:d33ae33-weekly-ui-20261211-r1`
 > 当前 Fork：`git@github.com:l15035964899/xyzw_web_helper.git`
 > 镜像说明：当前镜像包含俱乐部商店月度/周度任务、Token 稳定角色去重、服务器 BIN
 > 首次连接自动恢复、十殿自动领取铃铛/寻宝、江湖黑市周双免费礼包和服务器周常/
-> 怪异塔调度门禁、月赛助威领奖和周末账号保留时段避让；
+> 怪异塔调度门禁、月赛助威领奖、周末账号保留时段避让、十殿建房响应丢失恢复、
+> `7100110` 全队重连重试、挑战阶段队长独占连接、周批次寻宝门禁和手动单队阵容恢复；
+> 本次增加日常/周常积分奖励 `200020` 落账回读复核；
+> 怪异塔非执行窗口日志按周、任务和原因去重；
+> “即将执行”不再显示当前周常窗口外的纯怪异塔任务；
 > 后续服务器迁移应使用对应提交重新构建不可变镜像。
 
 ## 0. 文档定位
@@ -30,16 +34,16 @@
 | --- | --- |
 | 服务器 | `192.168.0.222:3002` |
 | 容器 | `xyzw-nas-all`，`running / healthy` |
-| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:4dc50a3-reserved-windows-20261205-r4` |
+| 镜像 | `ghcr.io/l15035964899/xyzw-nas-all:d33ae33-star-auto-20261207-r1` |
 | 存储 | `STORE_MODE=local` |
 | 健康接口 | `status=ok`、`activeCrons=14` |
 | 服务器账号 | 12 个，全部启用 |
 | 角色身份 | 12/12 已验证，0 个身份错误 |
 | 服务器任务 | 共 15 个任务，启用 14 个；怪异塔爬塔/合成已拆分为两个任务 |
-| 十殿任务 | 没有运行中的队伍 |
+| 十殿任务 | 没有运行中的队伍；建房响应丢失恢复已实现 |
 | 抢符任务 | 每日 `59 11 * * *`，3 个账号，任务内等待 12:00 |
 | 服务器推图 | 自动恢复已多次实录；同一关第 10 次确认失败会停止该账号 |
-| Web/服务端测试 | 456 项串行测试通过 |
+| Web/服务端测试 | 489 项串行测试通过 |
 | 周常实机校验 | 2026-12-05 江湖黑市周，游戏活动 `matched`，怪异塔为 `climb` |
 | 桌面端测试 | 18 项通过 |
 | 桌面端版本 | `2.1.3` |
@@ -84,8 +88,9 @@ origin/main = cf45acf
 
 | 功能 | 文档 | 当前状态 |
 | --- | --- | --- |
-| 自动十殿 | [auto-nightmare.md](requirements/auto-nightmare.md) | 自动挑战、阵容恢复和挑战后寻宝均已实现 |
+| 自动十殿 | [auto-nightmare.md](requirements/auto-nightmare.md) | 自动挑战、建房恢复、阵容恢复和挑战后寻宝均已实现 |
 | 十殿自动寻宝 | [nightmare-auto-lottery.md](requirements/nightmare-auto-lottery.md) | 已抓包、实机验证并接入挑战结束与独立定时任务 |
+| 十殿星级挑战 | [nightmare-star-challenge.md](requirements/nightmare-star-challenge.md) | 已实现单账号逐层一次、星章领取、三罗盘抽奖，并接入三队全部完成后的自动周批次 |
 | 周常礼包与日志 | [weekly-gifts-and-logs.md](requirements/weekly-gifts-and-logs.md) | 招募周、宝箱周、江湖黑市周双免费礼包均已完成并部署 |
 | 周常状态与怪异塔调度 | [weekly-activity-scheduler.md](requirements/weekly-activity-scheduler.md) | 已实现服务器周常门禁、游戏校验和当前活动周状态；触发时间由用户自定义 |
 | 月赛助威奖励 | [war-guess-reward-claim.md](requirements/war-guess-reward-claim.md) | 已实现、部署并完成测试账号领取与幂等验证 |
@@ -95,6 +100,7 @@ origin/main = cf45acf
 | 桌面端、浏览器与 BIN | [desktop-client-and-bin.md](requirements/desktop-client-and-bin.md) | 已实现服务器 BIN 临时读取 |
 | 日常任务可靠性 | [daily-task-reliability.md](requirements/daily-task-reliability.md) | 已实现主要修复 |
 | 服务器原生自动推图 | [nas-auto-pushing.md](requirements/nas-auto-pushing.md) | 已实现并部署，协议、进度、结算和自动恢复均已真实验证 |
+| 自动蟠桃浏览器执行器 | [peach-browser-automation.md](requirements/peach-browser-automation.md) | 设计完成，待无头游戏可行性验证 |
 | 月末活动补齐 | [monthly-progress-top-up.md](requirements/monthly-progress-top-up.md) | 已实现自适应竞技场补齐和月末执行守卫 |
 | 俱乐部商店 | [club-monthly-stores.md](requirements/club-monthly-stores.md) | 已实现全量商品目录、按账号选择、4 商店小标签页及月度/周度双任务 |
 | 服务器迁移 | [server-deployment.md](requirements/server-deployment.md) | 可行性评估完成，待目标服务器信息 |
@@ -153,6 +159,7 @@ Cloudflare、Render、Supabase 暂不是运行依赖。没有明确授权，不�
 | 日志 | `render-backend/lib/logSanitizer.js`、`logRetention.js`、`taskLogDescriptions.js` | 脱敏、保留和中文描述 |
 | 桌面端 | `desktop/` | Electron、本地代理和临时 BIN |
 | 十殿核心 | `render-backend/lib/nightmareRunner.js`、`nightmareSettings.js` | 建队、挑战、跨周、符咒 |
+| 十殿星级挑战 | `render-backend/lib/nightmareStarChallenge.js` | 资格、预设阵容、单层挑战、星章领取和罗盘抽奖 |
 | 十殿 UI | `src/components/Nightmare/NightmareConfigModal.vue` | 队伍和出战顺序配置 |
 | 服务器推图会话 | `render-backend/lib/pushSessionManager.js` | 多账号并发、让锁、重启恢复和停止 |
 | 服务器推图单账号 | `render-backend/lib/pushRunner.js` | 连接、计算、战斗、结算核对和重登 |
@@ -342,7 +349,7 @@ GET /api/tasks/runtime
 6. 游戏活动规则和错误码可能变化，以实机返回为准。
 7. 周常商店已覆盖招募周、宝箱周和江湖黑市周；后续活动轮换仍需重新抓包确认。
 8. Fork 上仍存在历史分支 `codex/v3-refactor`，本次未删除。
-9. 共享主力序列已完成自动测试和单队真机验证，多队跨周仍需实机演练。
+9. 共享主力序列、建房响应丢失恢复已完成自动测试，多队跨周仍需实机演练。
 10. 服务器推图已经支持自动恢复，但仍需持续观察长时间运行和未知业务码。
 11. 迁移服务器时必须先停止服务器，不能允许两个实例同时连接同一批游戏账号。
 12. 俱乐部月度商店共用 `legion_storebuygoods` 命令，但商品 ID、物品 ID 和月限

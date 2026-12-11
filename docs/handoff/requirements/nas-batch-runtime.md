@@ -33,6 +33,8 @@ cron-tasks.json
 batch-settings.json
 task-logs.jsonl
 token-refresh-credentials.json
+study-retry-state.json
+study-unmatched-questions.json
 nightmare-runs.json
 pushing-runs.json
 ```
@@ -209,7 +211,7 @@ GET /api/tasks/runtime
 
 ```text
 周六 20:00-21:00
-周日 20:00-20:30
+周日 20:00-21:00
 ```
 
 窗口内触发的任务延期到窗口结束补跑；手动执行不受限制。实现和边界见
