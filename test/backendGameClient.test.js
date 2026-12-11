@@ -44,6 +44,43 @@ test("backend connection logs omit credential queries and early close clears the
   assert.equal(logs[0][1], "wss://xxz-xyzw.hortorgames.com/agent");
 });
 
+test("pending command errors retain the close code and command name", async () => {
+  class Socket {
+    static OPEN = 1;
+    readyState = Socket.OPEN;
+    handlers = {};
+    on(event, handler) {
+      this.handlers[event] = handler;
+    }
+    send() {}
+  }
+  const { GameClient } = await loadModule(
+    new URL("../render-backend/lib/gameClient.js", import.meta.url),
+    {
+      "./bonProtocol.js": {
+        bon: { encode: (value) => value },
+        encode: (value) => value,
+        getEnc: () => "x",
+      },
+      ws: { default: Socket },
+    },
+  );
+  const client = new GameClient({ roleToken: "secret-test-token", roleId: 1 });
+  client.connected = true;
+  client.ws = new Socket();
+
+  const pending = client._sendWithPromise("matchteam_create", {}, 10_000);
+  client._rejectPendingRequests({ closeCode: 1006, closeReason: "" });
+
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.message, "连接已关闭");
+    assert.equal(error.closeCode, 1006);
+    assert.equal(error.command, "matchteam_create");
+    assert.equal(error.connectionClosed, true);
+    return true;
+  });
+});
+
 test("battle commands fetch the current battle version and inject it once", async () => {
   const { GameClient } = await loadModule(
     new URL("../render-backend/lib/gameClient.js", import.meta.url),
@@ -185,4 +222,21 @@ test("NAS push protocol registers calculation, settlement, upgrade and item resp
   assert.match(source, /fight_levelresp: "fight_level"/);
   assert.match(source, /system_hangupupgraderesp: "system_hangupupgrade"/);
   assert.match(source, /item_consumeresp: "item_consume"/);
+});
+
+test("NAS star challenge protocol registers info, battle, claim and draw responses", async () => {
+  const source = await readFile(
+    new URL("../render-backend/lib/gameClient.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /nmext_getinfo: \{\}/);
+  assert.match(source, /nmext_startboss: \{/);
+  assert.match(source, /nmext_claimstarreward: \{\}/);
+  assert.match(source, /nmext_drawturntable: \{ itemId: 36997 \}/);
+  assert.match(source, /presetteam_typegetinfo: \{ types: \[101, 102/);
+  assert.match(source, /nmext_getinforesp: "nmext_getinfo"/);
+  assert.match(source, /nmext_startbossresp: "nmext_startboss"/);
+  assert.match(source, /nmext_claimstarrewardresp: "nmext_claimstarreward"/);
+  assert.match(source, /nmext_drawturntableresp: "nmext_drawturntable"/);
+  assert.match(source, /presetteam_typegetinforesp: "presetteam_typegetinfo"/);
 });

@@ -244,10 +244,6 @@
                 跨周仅由周日 23:50
                 的自动序列使用；此处“开始挑战”会忽略跨周，立即完整执行当前队伍。
               </n-alert>
-              <n-alert type="info" :bordered="false">
-                失败后会从第一层重新开始；符咒只准备 1～6 层各 1
-                张，重试不自动补符。
-              </n-alert>
             </n-space>
           </n-card>
 
@@ -293,6 +289,55 @@
         自动领取本周已通关铃铛，只使用铃铛提供的免费寻宝次数；寻宝次数达到
         5、10、15……时会自动领取额外机会，不会购买付费次数。
       </n-alert>
+    </n-card>
+
+    <n-card size="small" title="十殿星级挑战" style="margin-top: 12px">
+      <n-space vertical size="large">
+        <n-space align="center" wrap>
+          <NTag type="info" :bordered="false">
+            参与账号 {{ starChallengeParticipantIds.length }} 个
+          </NTag>
+          <span>取所有启用十殿队伍的成员并集，并按账号去重</span>
+        </n-space>
+        <n-space align="center" wrap>
+          <n-switch v-model:value="draft.starChallenge.challengeEnabled">
+            <template #checked>自动挑战</template>
+            <template #unchecked>不挑战</template>
+          </n-switch>
+          <span>每层只挑战 1 次，不论星级都不重刷</span>
+        </n-space>
+        <n-space align="center" wrap>
+          <n-switch v-model:value="draft.starChallenge.autoClaim">
+            <template #checked>自动领星章</template>
+            <template #unchecked>不领星章</template>
+          </n-switch>
+          <n-switch v-model:value="draft.starChallenge.autoDraw">
+            <template #checked>自动抽完罗盘</template>
+            <template #unchecked>不自动抽奖</template>
+          </n-switch>
+        </n-space>
+        <n-space align="center" wrap>
+          <n-checkbox v-model:checked="draft.starChallenge.drawCopper">
+            铜罗盘
+          </n-checkbox>
+          <n-checkbox v-model:checked="draft.starChallenge.drawSilver">
+            银罗盘
+          </n-checkbox>
+          <n-checkbox v-model:checked="draft.starChallenge.drawGold">
+            金罗盘
+          </n-checkbox>
+          <span>单品质最多</span>
+          <n-input-number
+            v-model:value="draft.starChallenge.maxDrawsPerCurrency"
+            :min="1"
+            :max="100"
+            :precision="0"
+            style="width: 110px"
+            :disabled="!draft.starChallenge.autoDraw"
+          />
+          <span>次</span>
+        </n-space>
+      </n-space>
     </n-card>
 
     <n-space justify="end" style="margin-top: 12px">
@@ -360,6 +405,17 @@ const accountOptions = computed(() =>
 const sequencePlan = computed(() =>
   buildNightmareSequencePlan(draft.value.teams),
 );
+const starChallengeParticipantIds = computed(() => [
+  ...new Set(
+    draft.value.teams
+      .filter((team) => team.enabled)
+      .flatMap((team) =>
+        (team.members || [])
+          .map((member) => String(member.tokenId || ""))
+          .filter(Boolean),
+      ),
+  ),
+]);
 
 function teamCrossWeekPlan(team) {
   return (

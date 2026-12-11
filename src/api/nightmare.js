@@ -45,3 +45,10 @@ export function startNightmareCharmPurchase(tokenIds) {
     body: { token_ids: tokenIds },
   });
 }
+
+export function startNightmareStarChallenge(tokenIds) {
+  return requestBatchServer("/api/nightmare/star-challenge", {
+    method: "POST",
+    body: { token_ids: tokenIds },
+  });
+}

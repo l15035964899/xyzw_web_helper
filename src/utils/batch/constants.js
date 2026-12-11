@@ -77,6 +77,7 @@ export const availableTasks = [
   { label: "自动十殿", value: "nightmareChallenge" },
   { label: "抢十殿符咒", value: "nightmareCharmPurchase" },
   { label: "十殿领取铃铛并自动寻宝", value: "nightmareAutoLottery" },
+  { label: "十殿星级挑战", value: "nightmareStarChallenge" },
 ];
 
 // 月度任务目标
@@ -157,6 +158,16 @@ export const defaultBatchSettings = {
       targets: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1 },
       pollIntervalMs: 2000,
       pollDurationMs: 120000,
+    },
+    starChallenge: {
+      challengeEnabled: true,
+      autoClaim: true,
+      autoDraw: true,
+      drawCopper: true,
+      drawSilver: true,
+      drawGold: true,
+      maxDrawsPerCurrency: 100,
+      unknownResultRetry: 1,
     },
   },
 };

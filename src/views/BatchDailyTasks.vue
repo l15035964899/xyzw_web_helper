@@ -502,6 +502,14 @@
                 >
                   逐鹿盐山竞猜
                 </n-button>
+                <n-button
+                  size="small"
+                  :loading="startingNightmareStarChallenge"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  @click="startNightmareStarChallengeNow"
+                >
+                  十殿星级挑战
+                </n-button>
               </n-space>
             </n-tab-pane>
             <n-tab-pane name="baoku" tab="宝库">
@@ -3605,6 +3613,7 @@ import {
   saveServerSchedule,
   setServerScheduleEnabled,
 } from "@/api/batchSchedules";
+import { startNightmareStarChallenge } from "@/api/nightmare";
 import NightmareConfigModal from "@/components/Nightmare/NightmareConfigModal.vue";
 import useIndexedDB from "@/hooks/useIndexedDB";
 import { $emit } from "@/stores/events/index.ts";
@@ -4171,6 +4180,7 @@ const helperModalTitle = computed(() => {
 // Batch Settings State
 const showBatchSettingsModal = ref(false);
 const showNightmareConfig = ref(false);
+const startingNightmareStarChallenge = ref(false);
 
 const defaultDreamPurchaseList = [];
 for (const merchantId in goldItemsConfig) {
@@ -4314,6 +4324,34 @@ const openNightmareConfig = async () => {
   await loadServerAccounts({ quiet: true });
   await loadBatchSettings({ fromServer: true });
   showNightmareConfig.value = true;
+};
+
+const startNightmareStarChallengeNow = async () => {
+  if (startingNightmareStarChallenge.value) return;
+  if (selectedTokens.value.length === 0) {
+    message.warning("请先选择要执行星级挑战的账号");
+    return;
+  }
+  const scheduleTokenIds = mapLocalTokenIdsToScheduleIds(
+    selectedTokens.value,
+    tokens.value,
+    nasTokenIdMap.value,
+  );
+  if (scheduleTokenIds.length === 0) {
+    message.warning("选中账号尚未映射到服务器账号，请先同步账号");
+    return;
+  }
+  startingNightmareStarChallenge.value = true;
+  try {
+    const result = await startNightmareStarChallenge(scheduleTokenIds);
+    message.success(
+      `十殿星级挑战已启动，将处理 ${result.accountCount || 0} 个账号，请查看服务器任务日志`,
+    );
+  } catch (error) {
+    message.error(`启动十殿星级挑战失败：${error.message}`);
+  } finally {
+    startingNightmareStarChallenge.value = false;
+  }
 };
 
 const handleNightmareSettingsSaved = (nightmare) => {
@@ -4793,6 +4831,7 @@ const taskGroupDefinitions = [
       "nightmareChallenge",
       "nightmareCharmPurchase",
       "nightmareAutoLottery",
+      "nightmareStarChallenge",
     ],
   },
 ];
@@ -4833,6 +4872,9 @@ const isClubStoreScheduledTask = computed(() =>
     ["clubMonthlyStorePurchase", "clubWeeklyStorePurchase"].includes(taskKey),
   ),
 );
+const isNightmareStarScheduledTask = computed(() =>
+  taskForm.selectedTasks.includes("nightmareStarChallenge"),
+);
 
 function applyClubStoreSchedulePreset(taskKey) {
   taskForm.runType = "cron";
@@ -4845,7 +4887,11 @@ function applyClubStoreSchedulePreset(taskKey) {
 
 function updateTaskSelection(values) {
   const previous = new Set(taskForm.selectedTasks);
-  const selected = [...new Set((values || []).map(String))];
+  let selected = [...new Set((values || []).map(String))];
+  if (selected.includes("nightmareStarChallenge") && selected.length > 1) {
+    selected = ["nightmareStarChallenge"];
+    message.warning("十殿星级挑战必须单独创建定时任务");
+  }
   taskForm.selectedTasks = selected;
   if (!showTaskModal.value) return;
 
@@ -4871,6 +4917,18 @@ watch(
     if (!selected) return;
     taskForm.runType = "cron";
     taskForm.cronExpression = "50 23 * * 0";
+    taskForm.nightmareTeamId = null;
+  },
+);
+
+watch(
+  () => taskForm.selectedTasks.includes("nightmareStarChallenge"),
+  (selected) => {
+    if (!selected) return;
+    taskForm.runType = "cron";
+    if (!taskForm.cronExpression || taskForm.cronExpression === "50 23 * * 0") {
+      taskForm.cronExpression = "55 23 * * 0";
+    }
     taskForm.nightmareTeamId = null;
   },
 );
@@ -5180,9 +5238,13 @@ const saveTask = async () => {
 
   const isNightmareSequence =
     taskForm.selectedTasks.includes("nightmareChallenge");
+  const isNightmareStarChallenge = isNightmareStarScheduledTask.value;
   if (isNightmareSequence) {
     taskForm.runType = "cron";
     taskForm.cronExpression = "50 23 * * 0";
+  }
+  if (isNightmareStarChallenge) {
+    taskForm.runType = "cron";
   }
 
   const clubStoreTaskKeys = taskForm.selectedTasks.filter((taskKey) =>
@@ -5235,6 +5297,24 @@ const saveTask = async () => {
   if (isNightmareSequence) {
     if (taskForm.selectedTasks.length !== 1) {
       message.warning("自动十殿必须单独创建定时任务，不能与其他任务混用");
+      return;
+    }
+    if (enabledNightmareTeams.value.length === 0) {
+      message.warning("十殿配置中没有启用中的队伍");
+      return;
+    }
+    taskForm.selectedTokens = [
+      ...new Set(
+        enabledNightmareTeams.value.flatMap((team) =>
+          (team.members || []).map((entry) => String(entry.tokenId)),
+        ),
+      ),
+    ].filter(Boolean);
+  }
+
+  if (isNightmareStarChallenge) {
+    if (taskForm.selectedTasks.length !== 1) {
+      message.warning("十殿星级挑战必须单独创建定时任务，不能与其他任务混用");
       return;
     }
     if (enabledNightmareTeams.value.length === 0) {

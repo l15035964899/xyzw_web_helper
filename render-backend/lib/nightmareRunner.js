@@ -13,6 +13,8 @@ const NORMAL_ANIMATION_GRACE_MS = 3_000;
 const CHARM_BUY_COOLDOWN_MS = 2_000;
 export const NIGHTMARE_PREPARATION_ATTEMPTS = 10;
 export const NIGHTMARE_PREPARATION_RETRY_DELAY_MS = 10_000;
+export const NIGHTMARE_CREATE_RECOVERY_ATTEMPTS = 10;
+export const NIGHTMARE_DISMISS_ATTEMPTS = 10;
 const CHARM_COSTS = Object.freeze({
   1: 10,
   2: 10,
@@ -242,6 +244,18 @@ export function isRoomLayerCleared(roomInfo, layer) {
   );
 }
 
+export function getNightmareResumeLayer(roomInfo) {
+  const currentLayer = numberValue(
+    roomInfo?.curMonsterCfgId ?? roomInfo?.currentLayer,
+    0,
+  );
+  if (currentLayer >= 1) return Math.min(8, currentLayer);
+  for (let layer = 1; layer <= 8; layer += 1) {
+    if (!isRoomLayerCleared(roomInfo, layer)) return layer;
+  }
+  return 1;
+}
+
 export function getRoomLayerHp(roomInfo, layer) {
   const monsterData =
     roomInfo?.monsterTeamInfo?.[Number(layer)]?.curMonsterData;
@@ -325,9 +339,25 @@ function noResponse(error) {
 }
 
 function isConnectionError(error) {
+  if (error?.connectionClosed || error?.closeCode !== undefined) return true;
   return /未连接|连接已关闭|连接关闭|请求超时|timeout|websocket|socket/i.test(
     String(error?.message || error),
   );
+}
+
+function isCreateRecoveryError(error) {
+  return Boolean(error?.createAmbiguous) || isConnectionError(error);
+}
+
+function connectionFailureDetail(error) {
+  if (!error) return "";
+  const parts = [];
+  if (error.command) parts.push(`命令 ${error.command}`);
+  if (error.closeCode !== undefined && error.closeCode !== null) {
+    parts.push(`WebSocket ${error.closeCode}`);
+  }
+  if (error.closeReason) parts.push(`原因 ${error.closeReason}`);
+  return parts.length > 0 ? `（${parts.join("，")}）` : "";
 }
 
 export function isNightmarePillowShortage(error) {
@@ -463,7 +493,9 @@ export class NightmareRunner {
   attachRoomListeners() {
     this.dispose();
     for (const client of this.clients.values()) {
-      if (typeof client?.on !== "function") continue;
+      if (client?.connected === false || typeof client?.on !== "function") {
+        continue;
+      }
       this.boundListeners.push(
         client.on("nightmare_roominfo_notify", (data) => {
           const patch = extractRoomInfo(data);
@@ -486,6 +518,34 @@ export class NightmareRunner {
         // Best effort.
       }
     }
+  }
+
+  releaseNonLeaderConnections() {
+    const leaderId = String(this.leaderTokenId || "");
+    const disconnected = [];
+    this.dispose();
+    for (const [tokenId, client] of this.clients.entries()) {
+      if (String(tokenId) === leaderId || client?.connected === false) continue;
+      try {
+        client.disconnect();
+        disconnected.push(String(tokenId));
+      } catch (error) {
+        this.log(
+          `${tokenLabel(this.token(String(tokenId)))}: 断开队员连接失败：${error.message}`,
+          "warning",
+        );
+      }
+    }
+    this.attachRoomListeners();
+    if (disconnected.length > 0) {
+      this.log(
+        `十殿挑战已进入队长独占阶段，已断开 ${disconnected.length} 名队员连接：${disconnected
+          .map((tokenId) => tokenLabel(this.token(tokenId)))
+          .join("、")}`,
+        "info",
+      );
+    }
+    return disconnected;
   }
 
   async getRoleInfo(tokenId) {
@@ -545,6 +605,61 @@ export class NightmareRunner {
     } catch {
       return null;
     }
+  }
+
+  async restoreCrossWeekRoom(team) {
+    const leaderId = String(team.leaderTokenId);
+    let lastError = null;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        const leaderClient = this.client(leaderId);
+        if (!leaderClient) throw new Error("队长账号连接不存在");
+        if (leaderClient.connected === false) {
+          await this.reconnectLeader(leaderId);
+        }
+        const existing = await this.findExistingRoom(team);
+        if (existing) return existing;
+
+        const current = await this.currentNightmareTeam(leaderId);
+        if (!current?.teamId) {
+          const missingTeam = new Error(
+            "跨周恢复时找不到十殿队伍，无法继续原挑战",
+          );
+          missingTeam.teamMissing = true;
+          missingTeam.cleanupUncertain = false;
+          this.teamCleanupConfirmed = true;
+          this.teamId = "";
+          this.roomId = "";
+          this.room = {};
+          throw missingTeam;
+        }
+
+        this.teamId = String(current.teamId);
+        this.log(
+          `跨周恢复未找到房间，尝试用现有队伍 ${this.teamId} 重新打开`,
+          "warning",
+        );
+        await this.openRoom(team);
+        const reopened = (await this.readRoom(leaderId)) || this.room;
+        if (reopened) return reopened;
+        throw new Error("重新打开队伍后仍未读取到十殿房间");
+      } catch (error) {
+        if (error.teamMissing) throw error;
+        lastError = error;
+        if (attempt < 3) {
+          this.log(
+            `跨周房间恢复失败，3 秒后重试（${attempt}/3）：${error.message}`,
+            "warning",
+          );
+          await this.sleep(3_000);
+        }
+      }
+    }
+    throw new Error(
+      `跨周恢复无法读取有效十殿房间：${
+        lastError?.message || "未知错误"
+      }`,
+    );
   }
 
   async fetchMyTeams(tokenId) {
@@ -785,6 +900,19 @@ export class NightmareRunner {
       throw new Error("已创建队伍中的可用配置成员不足 2 人");
     }
     for (const tokenId of this.activeTokenIds) {
+      const memberConfig = team.members.find(
+        (entry) => String(entry.tokenId) === tokenId,
+      );
+      if (!memberConfig || !this.client(tokenId)) continue;
+      const formation = await this.switchFormation(
+        tokenId,
+        memberConfig.formation,
+      );
+      if (formation?.original && !this.originalFormations.has(tokenId)) {
+        this.originalFormations.set(tokenId, formation.original);
+      }
+    }
+    for (const tokenId of this.activeTokenIds) {
       if (tokenId === leaderId) continue;
       const member = memberMap.get(this.roleId(tokenId));
       if (!member || numberValue(member.prepared) === 1) continue;
@@ -808,7 +936,10 @@ export class NightmareRunner {
       activeTokenIds: [...this.activeTokenIds],
       preparationErrors,
     });
-    this.log(`复用已创建队伍 ${this.teamId}，未再次修改游戏预设阵容`, "info");
+    this.log(
+      `复用已创建队伍 ${this.teamId}，已检查十殿阵容，仅切换不一致的账号`,
+      "info",
+    );
     return {
       teamId: this.teamId,
       activeTokenIds: [...this.activeTokenIds],
@@ -861,22 +992,64 @@ export class NightmareRunner {
     throw error;
   }
 
+  async reconnectDisconnectedClients() {
+    this.dispose();
+    const failures = [];
+    const reconnected = [];
+    for (const [tokenId, client] of this.clients.entries()) {
+      if (client.connected !== false) continue;
+      try {
+        await client.connect(15_000);
+        const response = await client.sendWithPromise(
+          "role_getroleinfo",
+          {},
+          10_000,
+        );
+        const actualRoleId = numberValue(
+          response?.role?.roleId ?? response?.roleId,
+        );
+        const expectedRoleId = this.roleId(tokenId);
+        if (
+          actualRoleId > 0 &&
+          expectedRoleId > 0 &&
+          actualRoleId !== expectedRoleId
+        ) {
+          throw new Error(
+            `重连角色不一致：期望 ${expectedRoleId}，实际 ${actualRoleId}`,
+          );
+        }
+        reconnected.push(tokenId);
+      } catch (error) {
+        failures.push(`${tokenLabel(this.token(tokenId))}: ${error.message}`);
+      }
+    }
+    if (failures.length > 0) {
+      throw new Error(`恢复连接失败：${failures.join("；")}`);
+    }
+    await this.initializeRoleIds();
+    this.attachRoomListeners();
+    return { reconnected, failures };
+  }
+
   async reconnectAllAfterPreparationFailure() {
     this.dispose();
-    for (const client of this.clients.values()) {
+    const disconnected = [];
+    for (const [tokenId, client] of this.clients.entries()) {
       try {
         client.disconnect();
+        disconnected.push(tokenId);
       } catch {
-        // Best effort. Every account will be recreated by connect().
+        // Best effort. Reconnect below will report accounts that remain unusable.
       }
     }
     this.log(
-      `准备失败，全部账号已断开，等待 ${NIGHTMARE_PREPARATION_RETRY_DELAY_MS / 1_000} 秒后重连`,
+      `队伍已解散，全部账号连接已断开，且不恢复竞技场阵容；等待 ${NIGHTMARE_PREPARATION_RETRY_DELAY_MS / 1_000} 秒后重新登录并建队`,
       "warning",
     );
     await this.sleep(NIGHTMARE_PREPARATION_RETRY_DELAY_MS);
 
     const failures = [];
+    const reconnected = [];
     for (const [tokenId, client] of this.clients.entries()) {
       try {
         await client.connect(15_000);
@@ -898,6 +1071,7 @@ export class NightmareRunner {
             `重连角色不一致：期望 ${expectedRoleId}，实际 ${actualRoleId}`,
           );
         }
+        reconnected.push(tokenId);
       } catch (error) {
         failures.push(`${tokenLabel(this.token(tokenId))}: ${error.message}`);
       }
@@ -907,7 +1081,11 @@ export class NightmareRunner {
     }
     await this.initializeRoleIds();
     this.attachRoomListeners();
-    this.log("准备失败后的全部账号重连完成", "success");
+    this.log(
+      `全部账号已重新连接并完成角色校验，竞技场阵容保持未恢复状态，准备重新创建十殿队伍`,
+      "success",
+    );
+    return { disconnected, reconnected, failures };
   }
 
   async prepareWithRetry(
@@ -947,22 +1125,176 @@ export class NightmareRunner {
           exhausted.preparationAttempts = attempt;
           throw exhausted;
         }
-        if (attempt >= attempts) {
-          error.preparationExhausted = true;
-          error.cleanupConfirmed = this.teamCleanupConfirmed;
-          throw error;
+        if (attempt < attempts) {
+          try {
+            await this.reconnectAllAfterPreparationFailure();
+          } catch (reconnectError) {
+            reconnectError.preparationExhausted = true;
+            reconnectError.cleanupConfirmed = this.teamCleanupConfirmed;
+            reconnectError.preparationAttempts = attempt;
+            reconnectError.cleanupUncertain = true;
+            throw reconnectError;
+          }
+          continue;
         }
-        try {
-          await this.reconnectAllAfterPreparationFailure();
-        } catch (reconnectError) {
-          reconnectError.preparationExhausted = true;
-          reconnectError.cleanupConfirmed = this.teamCleanupConfirmed;
-          reconnectError.preparationAttempts = attempt;
-          throw reconnectError;
-        }
+        error.preparationExhausted = true;
+        error.cleanupConfirmed = this.teamCleanupConfirmed;
+        throw error;
       }
     }
     throw new Error("队伍准备重试未产生结果");
+  }
+
+  async createTeamWithRecovery(
+    team,
+    leaderClient,
+    { maxAttempts = NIGHTMARE_CREATE_RECOVERY_ATTEMPTS } = {},
+  ) {
+    const leaderId = String(team.leaderTokenId);
+    const attempts = Math.max(
+      1,
+      Math.min(
+        NIGHTMARE_CREATE_RECOVERY_ATTEMPTS,
+        Number(maxAttempts) || NIGHTMARE_CREATE_RECOVERY_ATTEMPTS,
+      ),
+    );
+    let lastError = null;
+    let finalTeamCheckSucceeded = false;
+
+    const reuseRecoveredTeam = async (attempt) => {
+      if (!leaderClient.connected) {
+        await this.reconnectLeader(leaderId);
+      }
+      const existing = await this.currentNightmareTeam(leaderId);
+      if (!existing) return null;
+      this.log(
+        `建队结果核对发现服务器已创建队伍 ${existing.teamId}，直接复用，不再重复建房`,
+        "success",
+      );
+      const reused = await this.reuseExistingTeam(
+        team,
+        leaderId,
+        leaderClient,
+        existing,
+      );
+      return {
+        ...reused,
+        reused: true,
+        createAttempts: Math.max(0, attempt - 1),
+      };
+    };
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        if (!leaderClient.connected) {
+          await this.reconnectLeader(leaderId);
+        }
+        if (attempt > 1) {
+          const reused = await reuseRecoveredTeam(attempt);
+          if (reused) return reused;
+        }
+
+        await leaderClient.sendWithPromise(
+          "matchteam_getrandteamlist",
+          { teamCfgId: NIGHTMARE_TEAM_CFG_ID, param: 0, custom: {} },
+          8_000,
+        );
+        await this.sleep(5_000);
+        const created = await leaderClient.sendWithPromise(
+          "matchteam_create",
+          {
+            teamCfgId: NIGHTMARE_TEAM_CFG_ID,
+            setting: {
+              name: "123",
+              notice: "",
+              secret: 1,
+              apply: 0,
+              applyList: [],
+              star: 0,
+            },
+            param: 0,
+            custom: {},
+            extParam: 0,
+          },
+          10_000,
+        );
+        const teamId = pickTeamId(created);
+        if (!teamId) {
+          const error = new Error("建队响应中没有 teamId");
+          error.createAmbiguous = true;
+          throw error;
+        }
+        return {
+          teamId,
+          reused: false,
+          createAttempts: attempt,
+        };
+      } catch (error) {
+        if (!isCreateRecoveryError(error)) throw error;
+        lastError = error;
+        this.log(
+          `建队请求未确认（${attempt}/${attempts}）：${error.message}${connectionFailureDetail(error)}`,
+          "warning",
+        );
+        if (attempt >= attempts) break;
+        try {
+          if (!leaderClient.connected) {
+            await this.reconnectLeader(leaderId);
+          }
+          const recovered = await this.reconnectDisconnectedClients();
+          if (recovered.reconnected.length > 0) {
+            this.log(
+              `建队恢复前已重连 ${recovered.reconnected.length} 个断开账号`,
+              "info",
+            );
+          }
+        } catch (reconnectError) {
+          lastError = reconnectError;
+          this.log(
+            `建队恢复连接失败（${attempt}/${attempts}）：${reconnectError.message}`,
+            "warning",
+          );
+        }
+      }
+    }
+
+    try {
+      if (!leaderClient.connected) {
+        await this.reconnectLeader(leaderId);
+      }
+      await this.reconnectDisconnectedClients();
+      const reused = await reuseRecoveredTeam(attempts + 1);
+      finalTeamCheckSucceeded = true;
+      if (reused) return reused;
+    } catch (error) {
+      if (
+        error.pillowShortage ||
+        error.preparationFailure ||
+        !isCreateRecoveryError(error)
+      ) {
+        throw error;
+      }
+      lastError = error;
+    }
+
+    if (finalTeamCheckSucceeded) {
+      this.teamCleanupConfirmed = true;
+      this.teamId = "";
+      this.roomId = "";
+      this.room = {};
+    }
+    const error = new Error(
+      `建队连续 ${attempts} 次未确认成功，停止恢复：${
+        lastError?.message || "未知连接错误"
+      }${connectionFailureDetail(lastError)}`,
+    );
+    error.code = lastError?.code;
+    error.createRecoveryExhausted = true;
+    error.createAttempts = attempts;
+    error.createResponseUncertain = !finalTeamCheckSucceeded;
+    error.teamAbsentConfirmed = finalTeamCheckSucceeded;
+    error.cleanupUncertain = !finalTeamCheckSucceeded;
+    throw error;
   }
 
   async prepareMembers(team) {
@@ -1015,34 +1347,24 @@ export class NightmareRunner {
       candidateMembers.push(tokenId);
     }
 
-    await leaderClient.sendWithPromise(
-      "matchteam_getrandteamlist",
-      { teamCfgId: NIGHTMARE_TEAM_CFG_ID, param: 0, custom: {} },
-      8_000,
-    );
-    await this.sleep(5_000);
-    const created = await leaderClient.sendWithPromise(
-      "matchteam_create",
-      {
-        teamCfgId: NIGHTMARE_TEAM_CFG_ID,
-        setting: {
-          name: "123",
-          notice: "",
-          secret: 1,
-          apply: 0,
-          applyList: [],
-          star: 0,
-        },
-        param: 0,
-        custom: {},
-        extParam: 0,
-      },
-      10_000,
-    );
-    this.teamId = pickTeamId(created);
-    if (!this.teamId) throw new Error("建队成功响应中没有 teamId");
+    const created = await this.createTeamWithRecovery(team, leaderClient);
+    this.teamId = created.teamId;
+    if (created.reused) {
+      return {
+        teamId: this.teamId,
+        activeTokenIds: [...this.activeTokenIds],
+        createAttempts: created.createAttempts,
+      };
+    }
     this.teamCleanupConfirmed = false;
-    this.log(`已创建十殿队伍 ${this.teamId}`, "success");
+    this.log(
+      `已创建十殿队伍 ${this.teamId}${
+        created.createAttempts > 1
+          ? `（第 ${created.createAttempts} 次建队请求成功）`
+          : ""
+      }`,
+      "success",
+    );
 
     for (const tokenId of candidateMembers) {
       this.activeTokenIds.push(tokenId);
@@ -1421,7 +1743,7 @@ export class NightmareRunner {
             await this.ensureLeaderReady(team.leaderTokenId);
           } catch (recoveryError) {
             this.recordSoftError(
-              `第 ${layer} 层队长连接恢复失败，保留房间等待人工处理`,
+              `第 ${layer} 层队长连接恢复失败，转入自动收尾核对`,
               recoveryError,
             );
             throw recoveryError;
@@ -1447,11 +1769,8 @@ export class NightmareRunner {
     if (!leaderClient) {
       throw new Error("队长账号连接不存在，无法确认解散队伍");
     }
-    if (
-      leaderClient.connected === false &&
-      typeof leaderClient.connect === "function"
-    ) {
-      await leaderClient.connect(15_000);
+    if (leaderClient.connected === false) {
+      await this.reconnectLeader(leaderId);
     }
     if (this.roomId) {
       try {
@@ -1480,8 +1799,15 @@ export class NightmareRunner {
     if (matchTeamId) {
       let confirmed = false;
       let lastError = null;
-      for (let attempt = 1; attempt <= 3 && !confirmed; attempt += 1) {
+      for (
+        let attempt = 1;
+        attempt <= NIGHTMARE_DISMISS_ATTEMPTS && !confirmed;
+        attempt += 1
+      ) {
         try {
+          if (leaderClient.connected === false) {
+            await this.reconnectLeader(leaderId);
+          }
           await leaderClient.sendWithPromise(
             "matchteam_dismiss",
             { teamId: matchTeamId },
@@ -1492,6 +1818,13 @@ export class NightmareRunner {
           if (!code.includes("7100010") && !code.includes("7800320")) {
             lastError = error;
           }
+          if (isConnectionError(error)) {
+            try {
+              await this.reconnectLeader(leaderId);
+            } catch (reconnectError) {
+              lastError = reconnectError;
+            }
+          }
         }
         await this.sleep(1_000);
         try {
@@ -1499,18 +1832,37 @@ export class NightmareRunner {
           confirmed = String(current?.teamId || "") !== matchTeamId;
           if (!confirmed) {
             this.log(
-              `十殿队伍 ${matchTeamId} 仍在游戏中，重试解散（${attempt}/3）`,
+              `十殿队伍 ${matchTeamId} 仍在游戏中，重试解散（${attempt}/${NIGHTMARE_DISMISS_ATTEMPTS}）`,
               "warning",
             );
           }
         } catch (error) {
           lastError = error;
-          if (attempt < 3) {
+          if (isConnectionError(error)) {
+            try {
+              await this.reconnectLeader(leaderId);
+            } catch (reconnectError) {
+              lastError = reconnectError;
+            }
+          }
+          if (attempt < NIGHTMARE_DISMISS_ATTEMPTS) {
             this.log(
-              `解散后暂未读取到队伍状态，稍后重试（${attempt}/3）：${error.message}`,
+              `解散后暂未读取到队伍状态，稍后重试（${attempt}/${NIGHTMARE_DISMISS_ATTEMPTS}）：${error.message}`,
               "warning",
             );
           }
+        }
+      }
+      if (!confirmed) {
+        try {
+          if (leaderClient.connected === false) {
+            await this.reconnectLeader(leaderId);
+          }
+          await this.sleep(2_000);
+          const current = await this.currentNightmareTeam(leaderId);
+          confirmed = String(current?.teamId || "") !== matchTeamId;
+        } catch (error) {
+          lastError = error;
         }
       }
       if (!confirmed) {
@@ -1600,6 +1952,14 @@ export class NightmareRunner {
       );
     }
     try {
+      if (resumed) {
+        const resumedRoom = await this.restoreCrossWeekRoom(team);
+        startLayer = getNightmareResumeLayer(resumedRoom);
+        this.log(
+          `跨周恢复按实时房间进度从第 ${startLayer} 层继续挑战`,
+          "success",
+        );
+      }
       while (attempt <= team.maxAttempts) {
         if (!resumed) {
           const existingRoom = await this.findExistingRoom(team);
@@ -1646,6 +2006,7 @@ export class NightmareRunner {
             updatedAt: this.now().toISOString(),
           });
         }
+        this.releaseNonLeaderConnections();
         let attemptFailed = false;
         for (let layer = startLayer; layer <= 8; layer += 1) {
           if (
@@ -1691,20 +2052,16 @@ export class NightmareRunner {
                 await this.initializeRoleIds();
               }
             }
+            this.releaseNonLeaderConnections();
             this.log("跨周暂停结束，已重新连接账号并读取房间", "success");
             state.crossWeekPaused = true;
-            const resumedRoom = await this.readRoom(this.leaderTokenId);
-            const resumedLayer = numberValue(resumedRoom?.curMonsterCfgId);
-            if (
-              !resumedRoom ||
-              (resumedLayer > 0 &&
-                resumedLayer < 8 &&
-                !isRoomLayerCleared(resumedRoom, 7))
-            ) {
-              throw new Error(
-                "跨周恢复后房间进度不在第八层，已停止以避免重复消耗",
-              );
-            }
+            const resumedRoom = await this.restoreCrossWeekRoom(team);
+            startLayer = getNightmareResumeLayer(resumedRoom);
+            layer = startLayer;
+            this.log(
+              `跨周恢复按实时房间进度从第 ${startLayer} 层继续挑战`,
+              "success",
+            );
           }
           const cleared = await this.runLayer(team, layer);
           if (!cleared) {
@@ -1757,11 +2114,6 @@ export class NightmareRunner {
           `十殿队伍“${team.name || team.id}”准备重试已用完，跳过后续挑战：${error.message}`,
           "warning",
         );
-      } else {
-        this.log(
-          `十殿流程暂停，保留队伍和房间等待人工处理：${error.message}`,
-          "error",
-        );
       }
       if (
         !(error.preparationExhausted && this.teamCleanupConfirmed) &&
@@ -1769,6 +2121,14 @@ export class NightmareRunner {
         (this.roomId || this.teamId)
       ) {
         error.cleanupUncertain = true;
+      }
+      if (!(error.preparationExhausted && this.teamCleanupConfirmed)) {
+        this.log(
+          error.cleanupUncertain
+            ? `十殿流程异常中止，解散状态仍未确认：${error.message}`
+            : `十殿流程异常中止：${error.message}`,
+          "error",
+        );
       }
       throw error;
     } finally {
@@ -1778,7 +2138,7 @@ export class NightmareRunner {
           await this.restoreFormations();
         } else {
           this.log(
-            "队伍已解散，竞技场阵容留待十殿序列全部结束后统一恢复",
+            "队伍已解散，竞技场阵容留待全部队伍结束后统一恢复，避免共享账号反复切换",
             "info",
           );
         }

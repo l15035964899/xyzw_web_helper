@@ -35,6 +35,16 @@ export const defaultNightmareSettings = {
     enabled: true,
     maxDraws: 100,
   },
+  starChallenge: {
+    challengeEnabled: true,
+    autoClaim: true,
+    autoDraw: true,
+    drawCopper: true,
+    drawSilver: true,
+    drawGold: true,
+    maxDrawsPerCurrency: 100,
+    unknownResultRetry: 1,
+  },
 };
 
 export function cloneNightmareSettings(settings) {
@@ -103,6 +113,36 @@ export function sanitizeNightmareSettings(settings) {
       Math.max(1, Math.trunc(Number(value.lottery?.maxDraws) || 100)),
     ),
   };
+  value.starChallenge = {
+    ...defaultNightmareSettings.starChallenge,
+    ...(value.starChallenge && typeof value.starChallenge === "object"
+      ? value.starChallenge
+      : {}),
+  };
+  for (const key of [
+    "challengeEnabled",
+    "autoClaim",
+    "autoDraw",
+    "drawCopper",
+    "drawSilver",
+    "drawGold",
+  ]) {
+    value.starChallenge[key] = value.starChallenge[key] !== false;
+  }
+  value.starChallenge.maxDrawsPerCurrency = Math.min(
+    100,
+    Math.max(
+      1,
+      Math.trunc(Number(value.starChallenge.maxDrawsPerCurrency) || 100),
+    ),
+  );
+  value.starChallenge.unknownResultRetry = Math.min(
+    1,
+    Math.max(
+      0,
+      Math.trunc(Number(value.starChallenge.unknownResultRetry) || 0),
+    ),
+  );
   value.teams = Array.isArray(value.teams) ? value.teams.slice(0, 3) : [];
   for (const team of value.teams) {
     team.enabled = team.enabled !== false;

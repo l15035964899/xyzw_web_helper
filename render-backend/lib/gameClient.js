@@ -14,6 +14,7 @@ const errorCodeMap = {
   3300060: "扫荡条件不满足",
   1300050: "请修改您的采购次数",
   200400: "操作太快",
+  400312: "操作过快，请稍后再试",
   2300190: "今天已签到",
   2300370: "俱乐部商品购买数量超出上限",
   400000: "物品不存在",
@@ -42,7 +43,9 @@ const errorCodeMap = {
   200750: "战斗版本已失效，请刷新战斗数据后重试",
   1100010: "本周限购奖励已领取",
   7100020: "已经加入队伍",
+  7100110: "美梦枕头不足",
   7800320: "不在队伍中",
+  3100080: "今日答题次数已用完",
   200110: "内容包含非法字符",
   6100020: "房间战斗中，不能设置",
 };
@@ -159,6 +162,16 @@ const CMD_DEFAULTS = {
   nightmare_claimweekreward: {},
   nightmare_clickturntable: {},
   nightmare_claimturnrewardtimes: {},
+  nmext_getinfo: {},
+  nmext_startboss: {
+    bossId: 1,
+    battleTeam: {},
+    lordWeaponId: 0,
+    presetTeamType: 0,
+    petUId: "",
+  },
+  nmext_claimstarreward: {},
+  nmext_drawturntable: { itemId: 36997 },
   bosstower_getinfo: {},
   bosstower_startboss: {},
   bosstower_startbox: {},
@@ -176,6 +189,7 @@ const CMD_DEFAULTS = {
   mail_getlist: { category: [0, 4, 5], lastId: 0, size: 60 },
   mail_claimallattachment: { category: 0 },
   presetteam_getinfo: {},
+  presetteam_typegetinfo: { types: [101, 102, 103, 104, 105, 106, 107, 108] },
   presetteam_saveteam: { teamId: 1 },
   warguess_getguessinfo: {},
   warguess_guessclaim: { guessId: 0, legionId: 0 },
@@ -280,6 +294,10 @@ const RESP_MAP = {
   nightmare_claimweekrewardresp: "nightmare_claimweekreward",
   nightmare_clickturntableresp: "nightmare_clickturntable",
   nightmare_claimturnrewardtimesresp: "nightmare_claimturnrewardtimes",
+  nmext_getinforesp: "nmext_getinfo",
+  nmext_startbossresp: "nmext_startboss",
+  nmext_claimstarrewardresp: "nmext_claimstarreward",
+  nmext_drawturntableresp: "nmext_drawturntable",
   bosstower_getinforesp: "bosstower_getinfo",
   bosstower_startbossresp: "bosstower_startboss",
   bosstower_startboxresp: "bosstower_startbox",
@@ -295,6 +313,7 @@ const RESP_MAP = {
   club_taskclaimresp: "club_taskclaim",
   mail_claimallattachmentresp: "mail_claimallattachment",
   presetteam_getinforesp: "presetteam_getinfo",
+  presetteam_typegetinforesp: "presetteam_typegetinfo",
   presetteam_saveteamresp: "presetteam_saveteam",
   warguess_getguessinforesp: "warguess_getguessinfo",
   warguess_guessclaimresp: "warguess_guessclaim",
@@ -497,8 +516,9 @@ class GameClient {
         this.ws = null;
         this.connected = false;
         this._stopHeartbeat();
-        this.log("连接关闭:", code, reason.toString());
-        this._rejectPendingRequests();
+        const closeReason = reason?.toString?.() || String(reason || "");
+        this.log("连接关闭:", code, closeReason);
+        this._rejectPendingRequests({ closeCode: code, closeReason });
       });
 
       socket.on("error", (err) => {
@@ -526,11 +546,16 @@ class GameClient {
   }
 
   /** Reject the previous transport's requests before its sequence space is reset. */
-  _rejectPendingRequests() {
+  _rejectPendingRequests({ closeCode = null, closeReason = "" } = {}) {
     for (const [id, request] of Object.entries(this.promises)) {
       clearTimeout(request.timer);
       delete this.promises[id];
-      request.reject(new Error("连接已关闭"));
+      const error = new Error("连接已关闭");
+      error.connectionClosed = true;
+      error.command = request.originalCmd;
+      if (closeCode !== null) error.closeCode = closeCode;
+      if (closeReason) error.closeReason = closeReason;
+      request.reject(error);
     }
   }
 

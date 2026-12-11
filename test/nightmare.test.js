@@ -6,8 +6,10 @@ import {
   getCharmInventoryNeeds,
   getMemberHealth,
   getNextMondayMidnight,
+  getNightmareResumeLayer,
   getWaitUntilDelay,
   isRoomLayerCleared,
+  NIGHTMARE_CREATE_RECOVERY_ATTEMPTS,
   NIGHTMARE_PREPARATION_ATTEMPTS,
   NIGHTMARE_PREPARATION_RETRY_DELAY_MS,
   NightmareRunner,
@@ -91,6 +93,35 @@ test("nightmare lottery settings default on and stay bounded", () => {
     enabled: false,
     maxDraws: 200,
   });
+});
+
+test("nightmare star challenge settings default on and keep one safe retry", () => {
+  const defaults = normalizeNightmareSettings({ teams: [team()] });
+  assert.deepEqual(defaults.starChallenge, {
+    challengeEnabled: true,
+    autoClaim: true,
+    autoDraw: true,
+    drawCopper: true,
+    drawSilver: true,
+    drawGold: true,
+    maxDrawsPerCurrency: 100,
+    unknownResultRetry: 1,
+  });
+  const configured = normalizeNightmareSettings({
+    teams: [team()],
+    starChallenge: {
+      challengeEnabled: false,
+      autoClaim: false,
+      autoDraw: false,
+      maxDrawsPerCurrency: 999,
+      unknownResultRetry: 5,
+    },
+  });
+  assert.equal(configured.starChallenge.challengeEnabled, false);
+  assert.equal(configured.starChallenge.autoClaim, false);
+  assert.equal(configured.starChallenge.autoDraw, false);
+  assert.equal(configured.starChallenge.maxDrawsPerCurrency, 100);
+  assert.equal(configured.starChallenge.unknownResultRetry, 1);
 });
 
 test("shared main forces a disabled later team cross-week setting off", () => {
@@ -475,7 +506,7 @@ test("cross-account challenge stops after three full challenge attempts", async 
 test("team preparation retries pillow shortage up to ten total attempts", async () => {
   let attempts = 0;
   let cleanups = 0;
-  let reconnects = 0;
+  let reconnectCycles = 0;
   const runner = new NightmareRunner({
     clients: new Map(),
     tokens: new Map(),
@@ -496,7 +527,7 @@ test("team preparation retries pillow shortage up to ten total attempts", async 
     runner.teamCleanupConfirmed = true;
   };
   runner.reconnectAllAfterPreparationFailure = async () => {
-    reconnects += 1;
+    reconnectCycles += 1;
   };
 
   const result = await runner.prepareWithRetry(team(), {
@@ -506,12 +537,13 @@ test("team preparation retries pillow shortage up to ten total attempts", async 
   assert.equal(result.preparationAttempts, NIGHTMARE_PREPARATION_ATTEMPTS);
   assert.equal(attempts, NIGHTMARE_PREPARATION_ATTEMPTS);
   assert.equal(cleanups, NIGHTMARE_PREPARATION_ATTEMPTS - 1);
-  assert.equal(reconnects, NIGHTMARE_PREPARATION_ATTEMPTS - 1);
+  assert.equal(reconnectCycles, NIGHTMARE_PREPARATION_ATTEMPTS - 1);
 });
 
-test("exhausted preparation cleans the team and reports skip", async () => {
+test("exhausted pillow preparation disbands before every reconnect and reports skip", async () => {
   let attempts = 0;
   let cleanups = 0;
+  let reconnectCycles = 0;
   const runner = new NightmareRunner({
     clients: new Map(),
     tokens: new Map(),
@@ -528,7 +560,9 @@ test("exhausted preparation cleans the team and reports skip", async () => {
     cleanups += 1;
     runner.teamCleanupConfirmed = true;
   };
-  runner.reconnectAllAfterPreparationFailure = async () => {};
+  runner.reconnectAllAfterPreparationFailure = async () => {
+    reconnectCycles += 1;
+  };
 
   await assert.rejects(
     runner.prepareWithRetry(team(), {
@@ -543,6 +577,7 @@ test("exhausted preparation cleans the team and reports skip", async () => {
   );
   assert.equal(attempts, NIGHTMARE_PREPARATION_ATTEMPTS);
   assert.equal(cleanups, NIGHTMARE_PREPARATION_ATTEMPTS);
+  assert.equal(reconnectCycles, NIGHTMARE_PREPARATION_ATTEMPTS - 1);
 });
 
 test("prepared members are verified instead of trusting failed prepare responses", async () => {
@@ -591,6 +626,59 @@ test("preparation reconnect delay is capped at ten seconds", () => {
   assert.equal(NIGHTMARE_PREPARATION_RETRY_DELAY_MS, 10_000);
 });
 
+test("pillow retry disconnects all accounts, reconnects, and does not restore formations", async () => {
+  const calls = [];
+  let restored = 0;
+  const makeClient = (tokenId, roleId) => ({
+    connected: true,
+    disconnect() {
+      calls.push(`disconnect:${tokenId}`);
+      this.connected = false;
+    },
+    async connect() {
+      calls.push(`connect:${tokenId}`);
+      this.connected = true;
+    },
+    async sendWithPromise(cmd) {
+      calls.push(`${cmd}:${tokenId}`);
+      return { role: { roleId } };
+    },
+  });
+  const leaderClient = makeClient("a", 101);
+  const memberClient = makeClient("b", 102);
+  const runner = new NightmareRunner({
+    clients: new Map([
+      ["a", leaderClient],
+      ["b", memberClient],
+    ]),
+    tokens: new Map([
+      ["a", { id: "a", name: "A-101" }],
+      ["b", { id: "b", name: "B-102" }],
+    ]),
+    sleep: async (ms) => calls.push(`sleep:${ms}`),
+  });
+  runner.roleIds.set("a", 101);
+  runner.roleIds.set("b", 102);
+  runner.restoreFormations = async () => {
+    restored += 1;
+  };
+
+  await runner.reconnectAllAfterPreparationFailure();
+
+  assert.deepEqual(calls, [
+    "disconnect:a",
+    "disconnect:b",
+    `sleep:${NIGHTMARE_PREPARATION_RETRY_DELAY_MS}`,
+    "connect:a",
+    "role_getroleinfo:a",
+    "connect:b",
+    "role_getroleinfo:b",
+  ]);
+  assert.equal(leaderClient.connected, true);
+  assert.equal(memberClient.connected, true);
+  assert.equal(restored, 0);
+});
+
 test("successful challenge is dismissed before preset formations are restored", async () => {
   const order = [];
   const runner = new NightmareRunner({
@@ -629,6 +717,79 @@ test("successful challenge is dismissed before preset formations are restored", 
     roomId: "room-1",
   });
   assert.deepEqual(order, ["dismiss", "restore"]);
+});
+
+test("challenge releases every non-leader connection before the first layer", async () => {
+  const connectedAtFirstLayer = {};
+  const clients = new Map();
+  for (const [tokenId, roleId] of [
+    ["a", 101],
+    ["b", 102],
+    ["c", 103],
+  ]) {
+    clients.set(tokenId, {
+      connected: true,
+      disconnect() {
+        this.connected = false;
+      },
+      async sendWithPromise() {
+        return { role: { roleId } };
+      },
+    });
+  }
+  const runner = new NightmareRunner({
+    clients,
+    tokens: new Map(
+      [...clients.keys()].map((tokenId) => [
+        tokenId,
+        { id: tokenId, name: `账号-${tokenId}` },
+      ]),
+    ),
+    sleep: async () => {},
+    now: () => new Date("2026-12-08T04:00:00.000Z"),
+  });
+  runner.attachRoomListeners = () => {};
+  runner.dispose = () => {};
+  runner.initializeRoleIds = async () => {};
+  runner.prepareMembers = async () => {
+    runner.teamId = "match-team-1";
+    runner.activeTokenIds = ["a", "b", "c"];
+    return { teamId: runner.teamId, activeTokenIds: ["a", "b", "c"] };
+  };
+  runner.findExistingRoom = async () => null;
+  runner.openRoom = async () => {
+    runner.roomId = "room-1";
+  };
+  runner.runLayer = async () => {
+    for (const [tokenId, client] of clients.entries()) {
+      connectedAtFirstLayer[tokenId] = client.connected;
+    }
+    return true;
+  };
+  runner.dismissChallenge = async () => {
+    runner.teamCleanupConfirmed = true;
+  };
+  runner.restoreFormations = async () => {};
+
+  await runner.runChallenge(
+    team({
+      maxAttempts: 1,
+      leaderTokenId: "a",
+      mainTokenId: "a",
+      members: [
+        { tokenId: "a", formation: 1 },
+        { tokenId: "b", formation: 1 },
+        { tokenId: "c", formation: 1 },
+      ],
+    }),
+    { state: { taskId: "task-a" } },
+  );
+
+  assert.deepEqual(connectedAtFirstLayer, {
+    a: true,
+    b: false,
+    c: false,
+  });
 });
 
 test("sequence teams defer arena restoration until every team has finished", async () => {
@@ -720,7 +881,7 @@ test("resumed challenge uses the match team id instead of the configuration id",
   runner.attachRoomListeners = () => {};
   runner.dispose = () => {};
   runner.initializeRoleIds = async () => {};
-  runner.readRoom = async () => ({ curMonsterCfgId: 8 });
+  runner.restoreCrossWeekRoom = async () => ({ curMonsterCfgId: 8 });
   runner.runLayer = async () => false;
   runner.dismissChallenge = async () => {
     assert.equal(runner.teamId, "match-team-104");
@@ -740,6 +901,56 @@ test("resumed challenge uses the match team id instead of the configuration id",
       activeTokenIds: ["a", "b"],
     },
   });
+});
+
+test("cross-week resume continues from the room's real current layer", async () => {
+  const layers = [];
+  const runner = new NightmareRunner({
+    clients: new Map(),
+    tokens: new Map(),
+    sleep: async () => {},
+    now: () => new Date("2026-12-08T04:00:00.000Z"),
+  });
+  runner.attachRoomListeners = () => {};
+  runner.dispose = () => {};
+  runner.initializeRoleIds = async () => {};
+  runner.restoreCrossWeekRoom = async () => {
+    runner.roomId = "room-1";
+    runner.teamId = "match-team-104";
+    return { curMonsterCfgId: 5 };
+  };
+  runner.runLayer = async (_team, layer) => {
+    layers.push(layer);
+    return true;
+  };
+  runner.dismissChallenge = async () => {
+    runner.teamCleanupConfirmed = true;
+  };
+  runner.restoreFormations = async () => {};
+
+  const result = await runner.runChallenge(team({ maxAttempts: 1 }), {
+    state: {
+      taskId: "task-a",
+      teamId: "nightmare-team-1",
+      teamMatchId: "match-team-104",
+      roomId: "room-1",
+      phase: "paused-cross-week",
+      layer: 8,
+      attempt: 1,
+      activeTokenIds: ["a", "b"],
+      crossWeekPaused: true,
+    },
+  });
+
+  assert.deepEqual(layers, [5, 6, 7, 8]);
+  assert.equal(result.success, true);
+});
+
+test("cross-week resume layer follows live room state and falls back safely", () => {
+  assert.equal(getNightmareResumeLayer({ curMonsterCfgId: 5 }), 5);
+  assert.equal(getNightmareResumeLayer({ curMonsterCfgId: 8 }), 8);
+  assert.equal(getNightmareResumeLayer({ curMonsterCfgId: 9 }), 8);
+  assert.equal(getNightmareResumeLayer({}), 1);
 });
 
 test("dismissChallenge finds the real match team through the leader and verifies it is gone", async () => {
@@ -784,6 +995,48 @@ test("dismissChallenge finds the real match team through the leader and verifies
     ["nightmare_dismiss", "matchteam_dismiss"],
   );
   assert.equal(calls[1].params.teamId, "match-team-104");
+});
+
+test("dismissChallenge reconnects after a transient close and keeps verifying", async () => {
+  let currentTeam = "match-team-104";
+  let dismissAttempts = 0;
+  let reconnects = 0;
+  const leaderClient = {
+    connected: true,
+    async sendWithPromise(cmd) {
+      if (cmd === "matchteam_dismiss") {
+        dismissAttempts += 1;
+        if (dismissAttempts === 1) {
+          this.connected = false;
+          const error = new Error("连接已关闭");
+          error.closeCode = 1006;
+          throw error;
+        }
+        currentTeam = "";
+      }
+      return {};
+    },
+  };
+  const runner = new NightmareRunner({
+    clients: new Map([["a", leaderClient]]),
+    tokens: new Map([["a", { id: "a", name: "A-101" }]]),
+    sleep: async () => {},
+  });
+  runner.roleIds.set("a", 101);
+  runner.teamId = "match-team-104";
+  runner.reconnectLeader = async () => {
+    reconnects += 1;
+    leaderClient.connected = true;
+    return leaderClient;
+  };
+  runner.currentNightmareTeam = async () =>
+    currentTeam ? { teamId: currentTeam, teamCfgId: 1 } : null;
+
+  await runner.dismissChallenge(team({ leaderTokenId: "a" }));
+
+  assert.equal(dismissAttempts, 2);
+  assert.equal(reconnects, 1);
+  assert.equal(runner.teamCleanupConfirmed, true);
 });
 
 test("leader connection is restored automatically after the socket is kicked", async () => {
@@ -1174,11 +1427,14 @@ test("charm task stops immediately when shop stock is zero", async () => {
   assert.ok(result.missing.every((entry) => entry.reason === "商店库存不足"));
 });
 
-test("starting an existing ten-hall team does not switch preset formations again", async () => {
+test("starting an existing ten-hall team checks formations without writing unchanged presets", async () => {
   const calls = [];
   const leaderClient = {
     async sendWithPromise(cmd, params) {
       calls.push({ cmd, params });
+      if (cmd === "presetteam_getinfo") {
+        return { presetTeamInfo: { useTeamId: 1 } };
+      }
       if (cmd === "matchteam_getteaminfo") {
         return {
           teamInfo: {
@@ -1196,7 +1452,18 @@ test("starting an existing ten-hall team does not switch preset formations again
   const runner = new NightmareRunner({
     clients: new Map([
       ["a", leaderClient],
-      ["b", { sendWithPromise: async () => ({}) }],
+      [
+        "b",
+        {
+          async sendWithPromise(cmd, params) {
+            calls.push({ cmd, params });
+            if (cmd === "presetteam_getinfo") {
+              return { presetTeamInfo: { useTeamId: 2 } };
+            }
+            return {};
+          },
+        },
+      ],
     ]),
     tokens: new Map([
       ["a", { id: "a", name: "A-101" }],
@@ -1221,6 +1488,199 @@ test("starting an existing ten-hall team does not switch preset formations again
   assert.equal(
     calls.some((entry) => entry.cmd === "presetteam_saveteam"),
     false,
+  );
+  assert.equal(
+    calls.filter((entry) => entry.cmd === "presetteam_getinfo").length,
+    2,
+  );
+});
+
+test("team creation rechecks the server and reuses a team after a lost response", async () => {
+  let createAttempts = 0;
+  let reuseCount = 0;
+  const leaderClient = {
+    connected: true,
+    async sendWithPromise(cmd) {
+      if (cmd === "matchteam_getrandteamlist") return {};
+      if (cmd === "matchteam_create") {
+        createAttempts += 1;
+        this.connected = false;
+        const error = new Error("连接已关闭");
+        error.closeCode = 1006;
+        error.command = "matchteam_create";
+        throw error;
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    },
+  };
+  const runner = new NightmareRunner({
+    clients: new Map([["a", leaderClient]]),
+    tokens: new Map([["a", { id: "a", name: "A-101" }]]),
+    sleep: async () => {},
+  });
+  runner.roleIds.set("a", 101);
+  runner.reconnectLeader = async () => {
+    leaderClient.connected = true;
+    return leaderClient;
+  };
+  runner.reconnectDisconnectedClients = async () => ({
+    reconnected: [],
+    failures: [],
+  });
+  runner.currentNightmareTeam = async () => ({
+    teamId: "match-team-recovered",
+    teamCfgId: 1,
+  });
+  runner.reuseExistingTeam = async () => {
+    reuseCount += 1;
+    runner.activeTokenIds = ["a", "b"];
+    return { teamId: "match-team-recovered", activeTokenIds: ["a", "b"] };
+  };
+
+  const result = await runner.createTeamWithRecovery(team(), leaderClient);
+
+  assert.equal(createAttempts, 1);
+  assert.equal(reuseCount, 1);
+  assert.equal(result.teamId, "match-team-recovered");
+  assert.equal(result.reused, true);
+});
+
+test("team creation retries a closed socket and succeeds on a later attempt", async () => {
+  let createAttempts = 0;
+  const leaderClient = {
+    connected: true,
+    async sendWithPromise(cmd) {
+      if (cmd === "matchteam_getrandteamlist") return {};
+      if (cmd === "matchteam_create") {
+        createAttempts += 1;
+        if (createAttempts === 1) {
+          this.connected = false;
+          const error = new Error("连接已关闭");
+          error.closeCode = 1006;
+          error.command = "matchteam_create";
+          throw error;
+        }
+        return { teamInfo: { teamId: "match-team-2" } };
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    },
+  };
+  const runner = new NightmareRunner({
+    clients: new Map([["a", leaderClient]]),
+    tokens: new Map([["a", { id: "a", name: "A-101" }]]),
+    sleep: async () => {},
+  });
+  runner.roleIds.set("a", 101);
+  runner.reconnectLeader = async () => {
+    leaderClient.connected = true;
+    return leaderClient;
+  };
+  runner.reconnectDisconnectedClients = async () => ({
+    reconnected: [],
+    failures: [],
+  });
+  runner.currentNightmareTeam = async () => null;
+
+  const result = await runner.createTeamWithRecovery(team(), leaderClient);
+
+  assert.equal(createAttempts, 2);
+  assert.equal(result.teamId, "match-team-2");
+  assert.equal(result.createAttempts, 2);
+  assert.equal(result.reused, false);
+});
+
+test("team creation stops after ten attempts when the final check confirms no team", async () => {
+  let createAttempts = 0;
+  const leaderClient = {
+    connected: true,
+    async sendWithPromise(cmd) {
+      if (cmd === "matchteam_getrandteamlist") return {};
+      if (cmd === "matchteam_create") {
+        createAttempts += 1;
+        this.connected = false;
+        const error = new Error("连接已关闭");
+        error.closeCode = 1006;
+        error.command = "matchteam_create";
+        throw error;
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    },
+  };
+  const runner = new NightmareRunner({
+    clients: new Map([["a", leaderClient]]),
+    tokens: new Map([["a", { id: "a", name: "A-101" }]]),
+    sleep: async () => {},
+  });
+  runner.roleIds.set("a", 101);
+  runner.reconnectLeader = async () => {
+    leaderClient.connected = true;
+    return leaderClient;
+  };
+  runner.reconnectDisconnectedClients = async () => ({
+    reconnected: [],
+    failures: [],
+  });
+  runner.currentNightmareTeam = async () => null;
+
+  await assert.rejects(
+    runner.createTeamWithRecovery(team(), leaderClient),
+    (error) => {
+      assert.equal(error.createRecoveryExhausted, true);
+      assert.equal(error.createAttempts, NIGHTMARE_CREATE_RECOVERY_ATTEMPTS);
+      assert.equal(error.createResponseUncertain, false);
+      assert.equal(error.cleanupUncertain, false);
+      assert.equal(error.teamAbsentConfirmed, true);
+      return true;
+    },
+  );
+  assert.equal(createAttempts, NIGHTMARE_CREATE_RECOVERY_ATTEMPTS);
+  assert.equal(runner.teamCleanupConfirmed, true);
+  assert.equal(NIGHTMARE_CREATE_RECOVERY_ATTEMPTS, 10);
+});
+
+test("team creation keeps cleanup uncertainty when the final team check fails", async () => {
+  const leaderClient = {
+    connected: true,
+    async sendWithPromise(cmd) {
+      if (cmd === "matchteam_getrandteamlist") return {};
+      if (cmd === "matchteam_create") {
+        this.connected = false;
+        const error = new Error("连接已关闭");
+        error.closeCode = 1006;
+        throw error;
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    },
+  };
+  const runner = new NightmareRunner({
+    clients: new Map([["a", leaderClient]]),
+    tokens: new Map([["a", { id: "a", name: "A-101" }]]),
+    sleep: async () => {},
+  });
+  runner.roleIds.set("a", 101);
+  runner.reconnectLeader = async () => {
+    leaderClient.connected = true;
+    return leaderClient;
+  };
+  runner.reconnectDisconnectedClients = async () => ({
+    reconnected: [],
+    failures: [],
+  });
+  runner.currentNightmareTeam = async () => {
+    const error = new Error("读取队伍超时");
+    error.connectionClosed = true;
+    throw error;
+  };
+
+  await assert.rejects(
+    runner.createTeamWithRecovery(team(), leaderClient),
+    (error) => {
+      assert.equal(error.createRecoveryExhausted, true);
+      assert.equal(error.createResponseUncertain, true);
+      assert.equal(error.cleanupUncertain, true);
+      assert.equal(error.teamAbsentConfirmed, false);
+      return true;
+    },
   );
 });
 

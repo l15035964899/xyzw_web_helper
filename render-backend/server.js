@@ -61,6 +61,18 @@ import {
   validateNightmareSettings,
   validateNightmareTeam,
 } from "./lib/nightmareSettings.js";
+import {
+  getNightmareStarAccountIds,
+  normalizeNightmareStarSettings,
+  runNightmareStarChallenge,
+} from "./lib/nightmareStarChallenge.js";
+import {
+  getNightmareWeeklyBatchTaskId,
+  isNightmareWeeklyBatchComplete,
+  normalizeNightmareWeeklyBatchState,
+  pendingNightmareWeeklyTeams,
+  updateNightmareWeeklyBatchTeam,
+} from "./lib/nightmareWeeklyBatch.js";
 import { PushSessionManager } from "./lib/pushSessionManager.js";
 import {
   expectedRoleIdFromToken,
@@ -415,12 +427,22 @@ async function connectTokenClientWithBinRepair(
 
 async function connectNightmareClients(
   tokens,
-  { addTaskRunLog, runId, source },
+  { addTaskRunLog, runId, source, leaderOnly = false, leaderTokenId = "" },
 ) {
-  const clients = new Map();
+  const clients = new Map(
+    leaderOnly
+      ? tokens.map((token) => [String(token.id), gameClientForToken(token)])
+      : [],
+  );
   const tokensById = new Map(tokens.map((token) => [String(token.id), token]));
+  const connectTokens = leaderOnly
+    ? tokens.filter((token) => String(token.id) === String(leaderTokenId))
+    : tokens;
+  if (connectTokens.length === 0) {
+    throw new Error("跨周恢复缺少队长账号，无法重新连接");
+  }
   const connectionResults = await Promise.allSettled(
-    tokens.map(async (token) => {
+    connectTokens.map(async (token) => {
       const connected = await connectTokenClientWithBinRepair(token, {
         onRepair: async (repairedToken, initialError) => {
           await addTaskRunLog?.(
@@ -443,7 +465,9 @@ async function connectNightmareClients(
       clients.set(String(result.value.token.id), result.value.client);
     }
   }
-  const failed = tokens.filter((token) => !clients.has(String(token.id)));
+  const failed = connectTokens.filter(
+    (token) => !clients.get(String(token.id))?.connected,
+  );
   if (failed.length > 0) {
     disconnectNightmareClients(clients);
     throw new Error(
@@ -453,7 +477,7 @@ async function connectNightmareClients(
 
   const seenRoles = new Map();
   try {
-    for (const token of tokens) {
+    for (const token of connectTokens) {
       let activeToken = token;
       let client = clients.get(String(token.id));
       let response = await client.sendWithPromise(
@@ -555,12 +579,15 @@ function createNightmareSequenceStore(
 
 async function connectNightmareTeamForSequence(
   team,
-  { addTaskRunLog, runId, source },
+  { addTaskRunLog, runId, source, leaderOnly = false },
 ) {
   const accountIds = new Set(
     getNightmareTeamAccountIds(team).map((tokenId) => String(tokenId)),
   );
-  await tokenRefreshManager.run({ tokenIds: [...accountIds] });
+  const leaderTokenId = String(team.leaderTokenId);
+  await tokenRefreshManager.run({
+    tokenIds: leaderOnly ? [leaderTokenId] : [...accountIds],
+  });
   const allTokens = await dataStore.listTokens({ enabledOnly: true });
   const teamTokens = allTokens.filter((token) =>
     accountIds.has(String(token.id)),
@@ -574,6 +601,8 @@ async function connectNightmareTeamForSequence(
     addTaskRunLog,
     runId,
     source,
+    leaderOnly,
+    leaderTokenId,
   });
 }
 
@@ -588,6 +617,12 @@ async function runNightmareSequenceTeam({
 }) {
   const teamId = String(team.id);
   const tracker = stateStore.snapshot().teams[teamId] || {};
+  const initialChallengeState = tracker.challengeState ||
+    stateStore.snapshot().teams[teamId]?.challengeState || {
+      taskId: task.id,
+      teamId,
+    };
+  const resumeCrossWeek = initialChallengeState.phase === "paused-cross-week";
   let clients = new Map();
   let runner = null;
   await stateStore.updateTeam(teamId, {
@@ -602,18 +637,19 @@ async function runNightmareSequenceTeam({
     source,
   });
 
-  const connect = async () => {
+  const connect = async ({ leaderOnly = resumeCrossWeek } = {}) => {
     const connected = await connectNightmareTeamForSequence(team, {
       addTaskRunLog,
       runId,
       source,
+      leaderOnly,
     });
     clients = connected.clients;
     return connected;
   };
 
   try {
-    const connected = await connect();
+    const connected = await connect({ leaderOnly: resumeCrossWeek });
     runner = new NightmareRunner({
       clients: connected.clients,
       tokens: connected.tokensById,
@@ -628,11 +664,7 @@ async function runNightmareSequenceTeam({
       },
     });
     const result = await runner.runChallenge(team, {
-      state: tracker.challengeState ||
-        stateStore.snapshot().teams[teamId]?.challengeState || {
-          taskId: task.id,
-          teamId,
-        },
+      state: initialChallengeState,
       saveState: async (state) => {
         await stateStore.updateTeam(teamId, {
           status: state.phase === "paused-cross-week" ? "paused" : "running",
@@ -690,12 +722,11 @@ async function runNightmareSequenceTeam({
           current.resumeAt = null;
           current.blockedTeamId = null;
         });
-        const resumed = await connect();
+        const resumed = await connect({ leaderOnly: true });
         return resumed.clients;
       },
       restoreFormationsOnComplete: false,
-      preparationMaxAttempts:
-        Number(tracker.order) > 0 ? NIGHTMARE_PREPARATION_ATTEMPTS : 1,
+      preparationMaxAttempts: NIGHTMARE_PREPARATION_ATTEMPTS,
     });
     await stateStore.updateTeam(teamId, {
       status: "completed",
@@ -754,6 +785,39 @@ async function runNightmareSequenceTeam({
         preparationAttempts:
           Number(error.preparationAttempts) || NIGHTMARE_PREPARATION_ATTEMPTS,
         cleanupUncertain,
+      };
+    }
+    const cleanupConfirmed =
+      Boolean(runner?.teamCleanupConfirmed) ||
+      (!runner?.roomId && !runner?.teamId);
+    if (
+      cleanupConfirmed &&
+      !error.cleanupUncertain &&
+      !isNightmareCleanupUncertain(error)
+    ) {
+      await stateStore.updateTeam(teamId, {
+        status: "skipped",
+        success: false,
+        error: error.message,
+        challengeState: null,
+        resumeAt: null,
+        cleanupUncertain: false,
+        cleanupUncertainTokenIds: [],
+      });
+      await addTaskRunLog(
+        `十殿序列队伍“${team.name}”异常中止，但已确认没有残留队伍，继续后续队伍：${error.message}`,
+        {
+          type: "warning",
+          taskType: "nightmareSequenceTeam",
+          runId,
+          source,
+        },
+      );
+      return {
+        teamId,
+        success: false,
+        skipped: true,
+        cleanupUncertain: false,
       };
     }
     const cleanupUncertain = isNightmareCleanupUncertain(error);
@@ -1076,6 +1140,338 @@ async function runNightmareLotteryAfterChallenge({
   return { skipped: false, hadErrors, accounts };
 }
 
+async function runNightmareStarChallengeAfterSequence({
+  teams,
+  starChallengeSettings,
+  addTaskRunLog,
+  runId,
+  source,
+}) {
+  const settings = normalizeNightmareStarSettings(starChallengeSettings);
+  if (!settings.challengeEnabled && !settings.autoClaim && !settings.autoDraw) {
+    return { skipped: true, hadErrors: false, accounts: [] };
+  }
+  const accountIds = getNightmareStarAccountIds(teams);
+  if (accountIds.length === 0) {
+    return { skipped: true, hadErrors: false, accounts: [] };
+  }
+  const accountSet = new Set(accountIds);
+  const tokens = (await dataStore.listTokens({ enabledOnly: true })).filter(
+    (token) => accountSet.has(String(token.id)),
+  );
+  const foundIds = new Set(tokens.map((token) => String(token.id)));
+  const missingIds = accountIds.filter((tokenId) => !foundIds.has(tokenId));
+  await addTaskRunLog(
+    `十殿三队全部完成，开始为 ${tokens.length} 个去重账号执行星级挑战`,
+    {
+      type: missingIds.length > 0 ? "warning" : "info",
+      taskType: "nightmareStarChallenge",
+      runId,
+      source,
+    },
+  );
+  if (missingIds.length > 0) {
+    await addTaskRunLog(
+      `十殿星级挑战有 ${missingIds.length} 个账号不存在或已停用，将跳过`,
+      {
+        type: "warning",
+        taskType: "nightmareStarChallenge",
+        runId,
+        source,
+      },
+    );
+  }
+
+  const accounts = [];
+  let hadErrors = missingIds.length > 0;
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < tokens.length) {
+      const token = tokens[nextIndex];
+      nextIndex += 1;
+      let client = null;
+      try {
+        const connected = await connectTokenClientWithBinRepair(token, {
+          onRepair: async (repairedToken, initialError) => {
+            await addTaskRunLog(
+              `${token.name}: 星级挑战连接失败，已使用服务器 BIN 重新登录（${initialError.message}）`,
+              {
+                type: "warning",
+                taskType: "nightmareStarChallenge",
+                token: repairedToken,
+                runId,
+                source,
+              },
+            );
+          },
+        });
+        client = connected.client;
+        const expectedRoleId = expectedRoleIdFromToken(connected.token);
+        const result = await runNightmareStarChallenge(
+          (cmd, params, timeout) =>
+            client.sendWithPromise(cmd, params, timeout),
+          {
+            roleId: Number(expectedRoleId || connected.token.roleId) || 0,
+            expectedRoleId,
+            settings,
+            log: (message, type = "info") => {
+              void addTaskRunLog(`${connected.token.name}: ${message}`, {
+                type,
+                taskType: "nightmareStarChallenge",
+                token: connected.token,
+                runId,
+                source,
+              });
+            },
+          },
+        );
+        accounts.push({
+          tokenId: connected.token.id,
+          name: connected.token.name,
+          success: result.success,
+          status: result.status,
+          totalStars: result.state?.totalStars ?? null,
+          summary: result.summary,
+        });
+        if (!result.success) hadErrors = true;
+      } catch (error) {
+        hadErrors = true;
+        accounts.push({
+          tokenId: token.id,
+          name: token.name,
+          success: false,
+          status: "error",
+          warning: error.message,
+        });
+        await addTaskRunLog(
+          `${token.name}: 十殿星级挑战失败：${error.message}`,
+          {
+            type: "error",
+            taskType: "nightmareStarChallenge",
+            token,
+            runId,
+            source,
+          },
+        );
+      } finally {
+        client?.disconnect();
+      }
+    }
+  };
+  const workerCount = Math.min(
+    NIGHTMARE_STAR_AUTOMATION_CONCURRENCY,
+    tokens.length,
+  );
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  const succeeded = accounts.filter((account) => account.success).length;
+  await addTaskRunLog(
+    `十殿星级挑战结束：成功 ${succeeded}/${tokens.length}，失败 ${
+      tokens.length - succeeded
+    }${missingIds.length > 0 ? `，另有 ${missingIds.length} 个账号未找到` : ""}`,
+    {
+      type: hadErrors ? "warning" : "success",
+      taskType: "nightmareStarChallenge",
+      runId,
+      source,
+    },
+  );
+  return {
+    skipped: false,
+    hadErrors,
+    accounts,
+    missingIds,
+  };
+}
+
+async function loadNightmareWeeklyBatch(teams) {
+  const allRuns = (await dataStore.listNightmareRunStates?.()) || {};
+  const weekKey = normalizeNightmareWeeklyBatchState(null, {
+    teams,
+  }).weekKey;
+  const taskId = getNightmareWeeklyBatchTaskId(weekKey);
+  return normalizeNightmareWeeklyBatchState(allRuns[taskId], { teams });
+}
+
+async function saveNightmareWeeklyBatch(state) {
+  const saved = await dataStore.saveNightmareRunState?.(state);
+  return saved || state;
+}
+
+async function setNightmareWeeklyBatchTeams(
+  teams,
+  updates,
+  { preserveLottery = true } = {},
+) {
+  let state = await loadNightmareWeeklyBatch(teams);
+  for (const update of updates) {
+    state = updateNightmareWeeklyBatchTeam(
+      state,
+      update.teamId,
+      update.status,
+      {
+        success: update.success ?? null,
+        error: update.error || null,
+      },
+    );
+  }
+  if (!preserveLottery) {
+    state = {
+      ...state,
+      lotteryStatus: "pending",
+      lotteryCompletedAt: null,
+    };
+  }
+  return saveNightmareWeeklyBatch(state);
+}
+
+async function maybeRunNightmareWeeklyLottery({
+  teams,
+  lotterySettings,
+  addTaskRunLog,
+  runId,
+  source,
+}) {
+  let batch = await loadNightmareWeeklyBatch(teams);
+  if (!isNightmareWeeklyBatchComplete(batch)) {
+    const pending = pendingNightmareWeeklyTeams(batch);
+    await addTaskRunLog(
+      `本周十殿尚未全部完成，暂不自动寻宝；待完成队伍：${pending.join("、") || "无"}`,
+      {
+        type: "info",
+        taskType: "nightmareAutoLottery",
+        runId,
+        source,
+      },
+    );
+    return { skipped: true, pending, batch };
+  }
+  if (batch.lotteryCompletedAt) {
+    await addTaskRunLog(
+      "本周全部十殿队伍已完成，自动寻宝此前已执行，跳过重复任务",
+      {
+        type: "info",
+        taskType: "nightmareAutoLottery",
+        runId,
+        source,
+      },
+    );
+    return { skipped: true, alreadyCompleted: true, batch };
+  }
+  batch = await saveNightmareWeeklyBatch({
+    ...batch,
+    lotteryStatus: "running",
+    lotteryStartedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+  const lottery = await runNightmareLotteryAfterChallenge({
+    teams,
+    lotterySettings,
+    addTaskRunLog,
+    runId,
+    source,
+  });
+  const completedAt = new Date().toISOString();
+  batch = await saveNightmareWeeklyBatch({
+    ...batch,
+    lotteryStatus: lottery.hadErrors ? "completed-with-errors" : "completed",
+    lotteryCompletedAt: completedAt,
+    lotteryErrors: lottery.hadErrors,
+    updatedAt: completedAt,
+  });
+  return { ...lottery, batch };
+}
+
+async function maybeRunNightmareStarWeeklyChallenge({
+  teams,
+  starChallengeSettings,
+  addTaskRunLog,
+  runId,
+  source,
+}) {
+  let batch = await loadNightmareWeeklyBatch(teams);
+  if (!isNightmareWeeklyBatchComplete(batch)) {
+    const pending = pendingNightmareWeeklyTeams(batch);
+    await addTaskRunLog(
+      `本周十殿尚未全部成功完成，暂不执行星级挑战；待完成队伍：${pending.join("、") || "无"}`,
+      {
+        type: "info",
+        taskType: "nightmareStarChallenge",
+        runId,
+        source,
+      },
+    );
+    return { skipped: true, hadErrors: false, pending, batch };
+  }
+  if (batch.starChallengeCompletedAt) {
+    await addTaskRunLog("本周十殿星级挑战此前已执行，跳过重复挑战与抽奖", {
+      type: "info",
+      taskType: "nightmareStarChallenge",
+      runId,
+      source,
+    });
+    return { skipped: true, alreadyCompleted: true, batch };
+  }
+
+  const startedAt = new Date().toISOString();
+  batch = await saveNightmareWeeklyBatch({
+    ...batch,
+    starChallengeStatus: "running",
+    starChallengeStartedAt: startedAt,
+    starChallengeErrors: false,
+    updatedAt: startedAt,
+  });
+
+  let starChallenge;
+  try {
+    starChallenge = await runNightmareStarChallengeAfterSequence({
+      teams,
+      starChallengeSettings,
+      addTaskRunLog,
+      runId,
+      source,
+    });
+  } catch (error) {
+    starChallenge = {
+      skipped: false,
+      hadErrors: true,
+      accounts: [],
+      error: error.message,
+    };
+    await addTaskRunLog(`十殿星级挑战执行异常：${error.message}`, {
+      type: "error",
+      taskType: "nightmareStarChallenge",
+      runId,
+      source,
+    });
+  }
+
+  const completedAt = new Date().toISOString();
+  batch = await saveNightmareWeeklyBatch({
+    ...batch,
+    starChallengeStatus: starChallenge.hadErrors
+      ? "completed-with-errors"
+      : "completed",
+    starChallengeCompletedAt: completedAt,
+    starChallengeErrors: Boolean(starChallenge.hadErrors),
+    updatedAt: completedAt,
+  });
+  return { ...starChallenge, batch };
+}
+
+function nightmareWeeklyBatchUpdates(teams, sequenceState = null) {
+  return (teams || []).map((team) => {
+    const teamState = sequenceState?.teams?.[String(team.id)] || null;
+    const completed =
+      teamState?.status === "completed" && teamState?.success === true;
+    return {
+      teamId: team.id,
+      status: completed ? "completed" : teamState?.status || "failed",
+      success: completed,
+      error: completed ? null : teamState?.error || null,
+    };
+  });
+}
+
 async function verifyRefreshedGameToken(token, refreshed) {
   if (!expectedRoleIdFromToken(token)) {
     return { checked: false, expectedRoleId: null, actualRoleId: null };
@@ -1117,6 +1513,8 @@ async function repairTokenIdentityFromCredential(token) {
 const runningTasks = new Set();
 const accountReservedWaitingTasks = new Set();
 const runningNightmareTeams = new Set();
+const NIGHTMARE_STAR_AUTOMATION_CONCURRENCY = 4;
+let nightmareStarManualPending = false;
 const nightmareSequenceGate = new NightmareSequenceGate();
 let failedTaskRetryScheduler = null;
 const tokenLockQueue = new TokenLockQueue();
@@ -1399,12 +1797,6 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
     );
   };
 
-  await addTaskRunLog(`=== 开始执行定时任务: ${task.name} ===`, {
-    taskType: "taskStarted",
-    runId,
-    source,
-  });
-
   // 兼容旧字段 token_ids 和新字段 selected_tokens
   let tokenIds = task.selected_tokens || task.token_ids;
   if (typeof tokenIds === "string") {
@@ -1415,9 +1807,28 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
     }
   }
   const parsedTaskKeys = parseTaskKeys(task);
+  const isPureWeirdTowerTask =
+    parsedTaskKeys.length > 0 &&
+    parsedTaskKeys.every((key) => WEIRD_TOWER_TASK_PHASES[key]);
+  let taskStartedLogged = false;
+  const addTaskStartedLog = async () => {
+    if (taskStartedLogged) return;
+    taskStartedLogged = true;
+    await addTaskRunLog(`=== 开始执行定时任务: ${task.name} ===`, {
+      taskType: "taskStarted",
+      runId,
+      source,
+    });
+  };
+  if (!isPureWeirdTowerTask) await addTaskStartedLog();
+
   const isNightmareChallenge = parsedTaskKeys.includes("nightmareChallenge");
+  const isNightmareStarChallenge = parsedTaskKeys.includes(
+    "nightmareStarChallenge",
+  );
   if (
     !isNightmareChallenge &&
+    !isNightmareStarChallenge &&
     (!Array.isArray(tokenIds) || tokenIds.length === 0)
   ) {
     await addTaskRunLog("没有选中的token，跳过", {
@@ -1426,6 +1837,48 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
       source,
     });
     return;
+  }
+
+  if (isNightmareStarChallenge) {
+    if (parsedTaskKeys.length !== 1) {
+      await addTaskRunLog(
+        "十殿星级挑战必须单独放在一个定时任务中，不能与其他任务类型混用",
+        { type: "error", runId, source },
+      );
+      return;
+    }
+    const settings = normalizeNightmareSettings(task.options?.nightmare);
+    const manualSelection = Boolean(task.options?.nightmareStarManual);
+    tokenIds = manualSelection
+      ? [
+          ...new Set((Array.isArray(tokenIds) ? tokenIds : []).map(String)),
+        ].filter(Boolean)
+      : getNightmareStarAccountIds(settings.teams);
+    if (tokenIds.length === 0) {
+      await addTaskRunLog(
+        manualSelection
+          ? "十殿星级挑战没有选中的可执行账号"
+          : "十殿星级挑战没有可执行的启用队伍账号",
+        {
+          type: "error",
+          taskType: "nightmareStarChallenge",
+          runId,
+          source,
+        },
+      );
+      return;
+    }
+    await addTaskRunLog(
+      manualSelection
+        ? `十殿星级挑战将处理手动选中的 ${tokenIds.length} 个账号`
+        : `十殿星级挑战将处理启用十殿队伍成员并集，共 ${tokenIds.length} 个账号`,
+      {
+        type: "info",
+        taskType: "nightmareStarChallenge",
+        runId,
+        source,
+      },
+    );
   }
 
   let nightmareExecution = null;
@@ -1517,7 +1970,9 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
     nightmareExecution = {
       kind: singleTeam ? "single" : "sequence",
       teams,
+      weeklyTeams: settings.teams.filter((team) => team.enabled),
       lottery: settings.lottery,
+      starChallenge: settings.starChallenge,
     };
     tokenIds = [
       ...new Set(
@@ -1580,28 +2035,32 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
     requestedTaskKeys,
     weeklyActivityState || {},
   );
-  for (const skipped of weeklyGate.skipped) {
-    await addTaskRunLog(`${skipped.reason}（${skipped.key}）`, {
-      type: "info",
-      taskType: "weeklyActivityGate",
-      runId,
-      source,
-    });
-  }
   if (weeklyGate.skipped.length > 0) {
+    const shouldLogWeeklyGateSkip =
+      await weeklyActivityStateStore.claimWeeklyGateSkipLog(
+        task.id,
+        weeklyGate.skipped,
+      );
     const allowedKeys = new Set(weeklyGate.allowed);
     taskDefinitions = taskDefinitions.filter(({ key }) => allowedKeys.has(key));
+    if (shouldLogWeeklyGateSkip) {
+      const reasonText = weeklyGate.skipped
+        .map(({ key, reason }) => `${reason}（${key}）`)
+        .join("；");
+      await addTaskRunLog(
+        taskDefinitions.length === 0
+          ? `${reasonText}；已在获取账号锁和连接前跳过`
+          : reasonText,
+        {
+          type: "info",
+          taskType: "weeklyActivityGate",
+          runId,
+          source,
+        },
+      );
+    }
   }
   if (taskDefinitions.length === 0) {
-    await addTaskRunLog(
-      "当前周常窗口不允许执行所选怪异塔任务，已在获取账号锁和连接前跳过",
-      {
-        type: "info",
-        taskType: "weeklyActivityGate",
-        runId,
-        source,
-      },
-    );
     return {
       hadErrors: false,
       failedTokenIds: [],
@@ -1609,6 +2068,7 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
       skippedReason: "weekly_activity_closed",
     };
   }
+  await addTaskStartedLog();
 
   const allTokens = await loadTokens();
   const targetTokens = allTokens.filter((t) => tokenIds.includes(t.id));
@@ -2133,6 +2593,10 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
 
   if (nightmareExecution) {
     const teamIds = nightmareExecution.teams.map((team) => String(team.id));
+    const weeklyTeams =
+      nightmareExecution.weeklyTeams?.length > 0
+        ? nightmareExecution.weeklyTeams
+        : nightmareExecution.teams;
     const runningTeamId = teamIds.find((teamId) =>
       runningNightmareTeams.has(teamId),
     );
@@ -2149,6 +2613,22 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
     teamIds.forEach((teamId) => runningNightmareTeams.add(teamId));
     let clients = new Map();
     try {
+      await setNightmareWeeklyBatchTeams(
+        weeklyTeams,
+        nightmareExecution.kind === "sequence"
+          ? weeklyTeams.map((team) => ({
+              teamId: team.id,
+              status: "running",
+              success: null,
+            }))
+          : [
+              {
+                teamId: nightmareExecution.teams[0].id,
+                status: "running",
+                success: null,
+              },
+            ],
+      );
       if (nightmareExecution.kind === "sequence") {
         const result = await runNightmareSequence({
           task,
@@ -2158,8 +2638,19 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           runId,
           source,
         });
-        const lottery = await runNightmareLotteryAfterChallenge({
-          teams: nightmareExecution.teams,
+        await setNightmareWeeklyBatchTeams(
+          weeklyTeams,
+          nightmareWeeklyBatchUpdates(weeklyTeams, result.state),
+        );
+        const starChallenge = await maybeRunNightmareStarWeeklyChallenge({
+          teams: weeklyTeams,
+          starChallengeSettings: nightmareExecution.starChallenge,
+          addTaskRunLog,
+          runId,
+          source,
+        });
+        const lottery = await maybeRunNightmareWeeklyLottery({
+          teams: weeklyTeams,
           lotterySettings: nightmareExecution.lottery,
           addTaskRunLog,
           runId,
@@ -2167,28 +2658,34 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
         });
         await dataStore.markTaskRun(task.id);
         return {
-          hadErrors: !result.success || lottery.hadErrors,
+          hadErrors:
+            !result.success || starChallenge.hadErrors || lottery.hadErrors,
           failedTokenIds: [],
           deferredTokenIds: [],
         };
       }
 
       const nightmareTeam = nightmareExecution.teams[0];
-      const connectCurrentTeam = async () => {
+      const savedState =
+        (await dataStore.getNightmareRunState?.(task.id)) || null;
+      const resumeCrossWeek = savedState?.phase === "paused-cross-week";
+      const connectCurrentTeam = async ({ leaderOnly = false } = {}) => {
         const connected = await connectNightmareTeamForSequence(nightmareTeam, {
           addTaskRunLog,
           runId,
           source,
+          leaderOnly,
         });
         clients = connected.clients;
         return connected;
       };
-      const connected = await connectCurrentTeam();
-      const savedState =
-        (await dataStore.getNightmareRunState?.(task.id)) || null;
+      const connected = await connectCurrentTeam({
+        leaderOnly: resumeCrossWeek,
+      });
       const runner = new NightmareRunner({
         clients,
         tokens: connected.tokensById,
+        arenaFormations: nightmareExecution.arenaFormations,
         log: (message, type = "info") => {
           void addTaskRunLog(message, {
             type,
@@ -2226,10 +2723,11 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           );
         },
         onResume: async () => {
-          const resumed = await connectCurrentTeam();
+          const resumed = await connectCurrentTeam({ leaderOnly: true });
           clients = resumed.clients;
           return resumed.clients;
         },
+        preparationMaxAttempts: NIGHTMARE_PREPARATION_ATTEMPTS,
       });
       const completedState = {
         taskId: task.id,
@@ -2253,8 +2751,16 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           source,
         },
       );
-      const lottery = await runNightmareLotteryAfterChallenge({
-        teams: [nightmareTeam],
+      await setNightmareWeeklyBatchTeams(weeklyTeams, [
+        {
+          teamId: nightmareTeam.id,
+          status: result.success ? "completed" : "failed",
+          success: Boolean(result.success),
+          error: result.success ? null : "挑战次数已用完",
+        },
+      ]);
+      const lottery = await maybeRunNightmareWeeklyLottery({
+        teams: weeklyTeams,
         lotterySettings: nightmareExecution.lottery,
         addTaskRunLog,
         runId,
@@ -2283,6 +2789,25 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           reason: error.message,
           updatedAt: new Date().toISOString(),
         });
+      }
+      if (nightmareExecution.kind === "sequence") {
+        await setNightmareWeeklyBatchTeams(
+          weeklyTeams,
+          nightmareWeeklyBatchUpdates(weeklyTeams, latestState).map((update) =>
+            update.status === "running"
+              ? { ...update, status: "failed", success: false }
+              : update,
+          ),
+        );
+      } else {
+        await setNightmareWeeklyBatchTeams(weeklyTeams, [
+          {
+            teamId: nightmareExecution.teams[0].id,
+            status: "failed",
+            success: false,
+            error: error.message,
+          },
+        ]);
       }
       await addTaskRunLog(`十殿执行失败：${error.message}`, {
         type: "error",
@@ -3211,7 +3736,9 @@ async function prepareNightmareTeamManually(team) {
         void writeLog(message, type);
       },
     });
-    const result = await runner.prepare(team);
+    const result = await runner.prepareWithRetry(team, {
+      maxAttempts: NIGHTMARE_PREPARATION_ATTEMPTS,
+    });
     await writeLog(
       `=== 手动创建/准备十殿队伍完成：游戏队伍 ${result.teamId}，可用成员 ${result.activeTokenIds.length} 人 ===`,
       "success",
@@ -3436,6 +3963,73 @@ app.post("/api/nightmare/teams/:id/start", async (req, res) => {
     );
     res.json({ status: "running", teamId: team.id, teamName: team.name });
   } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/nightmare/star-challenge", async (req, res) => {
+  try {
+    const taskId = "nightmare-star-manual";
+    if (nightmareStarManualPending || runningTasks.has(taskId)) {
+      return res.status(409).json({
+        error: "十殿星级挑战正在执行或排队中，请勿重复启动",
+      });
+    }
+    const requestedTokenIds = [
+      ...new Set((req.body?.token_ids || []).map(String).filter(Boolean)),
+    ];
+    if (requestedTokenIds.length === 0) {
+      return res.status(400).json({
+        error: "请至少选择一个要执行星级挑战的账号",
+      });
+    }
+    const enabledTokens = await dataStore.listTokens({ enabledOnly: true });
+    const enabledTokenIds = new Set(
+      enabledTokens.map((token) => String(token.id)),
+    );
+    const unavailableTokenIds = requestedTokenIds.filter(
+      (tokenId) => !enabledTokenIds.has(tokenId),
+    );
+    if (unavailableTokenIds.length > 0) {
+      return res.status(400).json({
+        error: `以下账号不存在或已停用：${unavailableTokenIds.join(", ")}`,
+      });
+    }
+    const settings = await dataStore.getBatchSettings();
+    const tokenIds = requestedTokenIds;
+    nightmareStarManualPending = true;
+    const pseudoTask = {
+      id: taskId,
+      name: "手动-十殿星级挑战",
+      enabled: true,
+      cron_expr: "0 0 1 1 *",
+      selected_tasks: ["nightmareStarChallenge"],
+      selected_tokens: tokenIds,
+      options: {
+        nightmare: settings.nightmare,
+        nightmareStarManual: true,
+      },
+    };
+    executeTask(pseudoTask, { source: "nas-manual" })
+      .catch((error) =>
+        addLog("ERROR", "nightmare", `手动十殿星级挑战失败: ${error.message}`),
+      )
+      .finally(() => {
+        nightmareStarManualPending = false;
+      });
+    addLog(
+      "INFO",
+      "nightmare",
+      `手动十殿星级挑战已启动，共 ${tokenIds.length} 个账号`,
+      { taskId },
+    );
+    res.status(202).json({
+      status: "running",
+      taskId,
+      accountCount: tokenIds.length,
+    });
+  } catch (error) {
+    nightmareStarManualPending = false;
     res.status(400).json({ error: error.message });
   }
 });

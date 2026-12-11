@@ -14,6 +14,10 @@ const lottery = await readFile(
   new URL("../render-backend/lib/nightmareLottery.js", import.meta.url),
   "utf8",
 );
+const weeklyBatch = await readFile(
+  new URL("../render-backend/lib/nightmareWeeklyBatch.js", import.meta.url),
+  "utf8",
+);
 
 test("nightmare scheduled tasks gate every other cron and retain one catch-up", () => {
   assert.match(server, /nightmareSequenceGate\.wait\(task\.id/);
@@ -34,6 +38,8 @@ test("automatic nightmare sequence is fixed to Sunday 23:50 and starts cross-wee
   assert.match(server, /nightmareSingleTeam: true/);
   assert.match(server, /crossWeek: false/);
   assert.match(server, /restoreFormationsOnComplete: false/);
+  assert.match(server, /leaderOnly: resumeCrossWeek/);
+  assert.match(server, /connectCurrentTeam\(\{\s*leaderOnly: resumeCrossWeek/);
 });
 
 test("nightmare failures release the global gate for unattended scheduling", () => {
@@ -42,20 +48,37 @@ test("nightmare failures release the global gate for unattended scheduling", () 
   assert.match(server, /nightmareGateLease\?\.release\(\)/);
   assert.doesNotMatch(server, /nightmareGateLease\?\.hold\(\)/);
   assert.match(server, /该状态不再占用全局闸门/);
+  assert.match(server, /已确认没有残留队伍，继续后续队伍/);
 });
 
-test("later sequence teams retry pillow preparation ten times then skip", () => {
-  assert.match(server, /NIGHTMARE_PREPARATION_ATTEMPTS : 1/);
+test("all sequence and manual teams retry pillow preparation ten times", () => {
+  assert.match(
+    server,
+    /preparationMaxAttempts: NIGHTMARE_PREPARATION_ATTEMPTS/,
+  );
+  assert.match(server, /arenaFormations: nightmareExecution\.arenaFormations/);
+  assert.match(
+    server,
+    /runner\.prepareWithRetry\(team, \{\s*maxAttempts: NIGHTMARE_PREPARATION_ATTEMPTS/,
+  );
   assert.match(server, /status: "skipped"/);
   assert.match(server, /已跳过并继续后续队伍/);
   assert.match(runner, /NIGHTMARE_PREPARATION_ATTEMPTS = 10/);
   assert.match(runner, /NIGHTMARE_PREPARATION_RETRY_DELAY_MS = 10_000/);
-  assert.match(runner, /await this\.dismissChallenge\(team\)/);
+  assert.match(runner, /NIGHTMARE_CREATE_RECOVERY_ATTEMPTS = 10/);
+  assert.match(runner, /NIGHTMARE_DISMISS_ATTEMPTS = 10/);
+  assert.match(runner, /createTeamWithRecovery/);
   assert.match(runner, /reconnectAllAfterPreparationFailure/);
+  assert.match(runner, /全部账号连接已断开，且不恢复竞技场阵容/);
+  assert.match(runner, /await this\.dismissChallenge\(team\)/);
+  assert.doesNotMatch(runner, /waitBeforePreparationRetry/);
 });
 
 test("nightmare challenge runs free lottery after all participating accounts finish", () => {
-  assert.match(server, /runNightmareLotteryAfterChallenge\(\{/);
+  assert.match(server, /maybeRunNightmareWeeklyLottery\(\{/);
+  assert.match(server, /isNightmareWeeklyBatchComplete\(batch\)/);
+  assert.match(server, /weeklyTeams/);
+  assert.match(weeklyBatch, /nightmare-weekly-batch/);
   assert.match(server, /lotterySettings: nightmareExecution\.lottery/);
   assert.match(
     lottery,

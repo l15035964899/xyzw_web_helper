@@ -25,6 +25,10 @@ import {
 } from "./nightmareLottery.js";
 import { runCharmPurchaseForClient } from "./nightmareRunner.js";
 import { normalizeSelectedCharmSettings } from "./nightmareSettings.js";
+import {
+  normalizeNightmareStarSettings,
+  runNightmareStarChallenge,
+} from "./nightmareStarChallenge.js";
 import { expectedRoleIdFromToken } from "./roleIdentity.js";
 import {
   getShanghaiDateKey,
@@ -2616,6 +2620,11 @@ export const NATIVE_TASK_CATALOG = {
     group: "nightmare",
     description: "领取本周已通关铃铛，用完免费寻宝次数并领取每 5 次额外机会",
   },
+  nightmareStarChallenge: {
+    name: "十殿星级挑战",
+    group: "nightmare",
+    description: "为启用十殿队伍的成员账号逐关挑战一次，领取星章并清空星级罗盘",
+  },
 };
 
 // Keep old scheduled tasks executable while removing these duplicate choices
@@ -2932,6 +2941,33 @@ export async function runNativeBatchTask(key, client, context) {
       ];
     case "nightmareAutoLottery":
       return runNightmareAutoLottery(client, token, task);
+    case "nightmareStarChallenge": {
+      const expectedRoleId = expectedRoleIdFromToken(token);
+      const result = await runNightmareStarChallenge(
+        (cmd, params, timeout) => client.sendWithPromise(cmd, params, timeout),
+        {
+          roleId: Number(expectedRoleId || token.roleId) || 0,
+          expectedRoleId,
+          settings: normalizeNightmareStarSettings(
+            task?.options?.nightmare?.starChallenge ||
+              task?.options?.starChallenge,
+          ),
+          log: context.log,
+        },
+      );
+      return [
+        {
+          cmd: key,
+          success: result.success,
+          status: result.success
+            ? result.skipped
+              ? "info"
+              : "success"
+            : "warning",
+          message: result.summary,
+        },
+      ];
+    }
     case "nightmareChallenge":
       throw new Error("自动十殿必须使用跨账号编排器，不能按单账号执行");
     default:

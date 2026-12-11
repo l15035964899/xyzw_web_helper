@@ -1,4 +1,5 @@
 import { normalizeNightmareLotterySettings } from "./nightmareLottery.js";
+import { normalizeNightmareStarSettings } from "./nightmareStarChallenge.js";
 
 export const NIGHTMARE_LAYERS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
 export const NIGHTMARE_CHARM_LAYERS = Object.freeze([1, 2, 3, 4, 5, 6]);
@@ -260,6 +261,7 @@ export function normalizeNightmareSettings(input = {}) {
     teams: sequence.teams,
     charm: normalizeNightmareCharmSettings(input?.charm),
     lottery: normalizeNightmareLotterySettings(input?.lottery),
+    starChallenge: normalizeNightmareStarSettings(input?.starChallenge),
   };
 }
 
