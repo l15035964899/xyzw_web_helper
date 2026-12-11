@@ -350,7 +350,7 @@
                 </n-button>
                 <n-button
                   size="small"
-                  @click="batchStudy"
+                  @click="runServerStudyManual"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
                   一键答题
@@ -3600,6 +3600,7 @@ import {
   previewServerCron,
   requestBatchServer,
   runServerSchedule,
+  runServerStudy,
   saveServerBatchSettings,
   saveServerSchedule,
   setServerScheduleEnabled,
@@ -7332,13 +7333,40 @@ const tasksHangUp = createTasksHangUp(createTaskDeps());
 const {
   claimHangUpRewards,
   batchAddHangUpTime,
-  batchStudy,
   batchclubsign,
   batchApplyLegion,
   batchWarGuessCheer,
   batchWarGuessClaimRewards,
   queryLegionById,
 } = tasksHangUp;
+
+const runServerStudyManual = async () => {
+  if (selectedTokens.value.length === 0) return;
+  const serverTokenIds = selectedTokens.value
+    .map((tokenId) => {
+      const token = tokens.value.find(
+        (entry) => String(entry.id) === String(tokenId),
+      );
+      return token ? scheduleTokenValue(token) : null;
+    })
+    .filter(Boolean)
+    .map(String);
+  if (serverTokenIds.length === 0) {
+    message.error("所选账号尚未映射到服务器，请先同步账号");
+    return;
+  }
+  try {
+    const result = await runServerStudy(serverTokenIds);
+    addLog({
+      time: new Date().toLocaleTimeString(),
+      message: `服务器已开始一键答题，共 ${result.accountCount || serverTokenIds.length} 个账号；有剩余题目时会持续尝试`,
+      type: "info",
+    });
+    message.success("服务器答题任务已启动，请到服务器日志查看结果");
+  } catch (error) {
+    message.error(`启动服务器答题失败：${error.message}`);
+  }
+};
 
 const tasksBottle = createTasksBottle(createTaskDeps());
 const { resetBottles, batchlingguanzi } = tasksBottle;

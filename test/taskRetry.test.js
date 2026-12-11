@@ -6,8 +6,9 @@ import {
   shouldRetryTaskAutomatically,
 } from "../render-backend/lib/taskRetry.js";
 
-test("only automatic residual, hang-up and bottle tasks are retryable", () => {
+test("automatic study, residual, hang-up and bottle tasks are retryable", () => {
   for (const key of [
+    "batchStudy",
     "batchLegacyClaim",
     "claimHangUpRewards",
     "resetBottles",
@@ -30,6 +31,26 @@ test("only automatic residual, hang-up and bottle tasks are retryable", () => {
       "nas-cron",
     ),
     false,
+  );
+  assert.equal(
+    shouldRetryTaskAutomatically(
+      { selected_tasks: ["batchStudy", "batchRecruit"] },
+      "nas-cron",
+    ),
+    false,
+  );
+  assert.equal(
+    shouldRetryTaskAutomatically(
+      {
+        selected_tasks: [
+          "batchStudy",
+          "activity_claimrolluppack",
+          "clubWeeklyStorePurchase",
+        ],
+      },
+      "nas-cron",
+    ),
+    true,
   );
 });
 

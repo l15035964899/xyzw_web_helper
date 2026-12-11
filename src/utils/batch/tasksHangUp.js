@@ -220,6 +220,15 @@ export function createTasksHangUp(deps) {
             completed = true;
             break;
           }
+          if (status.status === "incomplete") {
+            tokenStatus.value[tokenId] = "failed";
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 答题尚未完成：本周最高答对 ${status.maxCorrectNum || 0}/10${status.error ? `（${status.error}）` : ""}`,
+              type: "error",
+            });
+            break;
+          }
 
           await new Promise((r) => setTimeout(r, 1000));
           maxWait--;

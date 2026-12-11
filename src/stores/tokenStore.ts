@@ -119,7 +119,11 @@ export const useTokenStore = defineStore("tokens", () => {
       isAnswering: false,
       questionCount: 0,
       answeredCount: 0,
-      status: "", // '', 'starting', 'answering', 'claiming_rewards', 'completed'
+      status: "", // '', 'starting', 'answering', 'claiming_rewards', 'verifying', 'incomplete', 'completed'
+      thisWeek: false,
+      isCompleted: false,
+      maxCorrectNum: 0,
+      error: "",
       timestamp: null,
     },
     lastUpdated: null as string | null,

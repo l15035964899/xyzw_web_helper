@@ -152,6 +152,11 @@ export function createLocalStore({ dataDir }) {
     "weekly-activity-config.json",
   );
   const weeklyActivityStateFile = path.join(root, "weekly-activity-state.json");
+  const studyRetryStateFile = path.join(root, "study-retry-state.json");
+  const studyUnmatchedQuestionsFile = path.join(
+    root,
+    "study-unmatched-questions.json",
+  );
   let writeQueue = Promise.resolve();
 
   async function readJson(file, fallback) {
@@ -589,6 +594,66 @@ export function createLocalStore({ dataDir }) {
     });
   }
 
+  async function listStudyRetryStates() {
+    const values = await readJson(studyRetryStateFile, {});
+    return values && typeof values === "object" && !Array.isArray(values)
+      ? values
+      : {};
+  }
+
+  async function getStudyRetryState(tokenId) {
+    const values = await listStudyRetryStates();
+    return values[String(tokenId)] || null;
+  }
+
+  async function saveStudyRetryState(state = {}) {
+    return mutate(async () => {
+      const tokenId = String(state.tokenId || "");
+      if (!tokenId) throw new Error("答题重试状态缺少 tokenId");
+      const current = await listStudyRetryStates();
+      current[tokenId] = {
+        ...state,
+        tokenId,
+        updatedAt: state.updatedAt || new Date().toISOString(),
+      };
+      await writeJson(studyRetryStateFile, current);
+      return current[tokenId];
+    });
+  }
+
+  async function listStudyUnmatchedQuestions() {
+    const value = await readJson(studyUnmatchedQuestionsFile, {
+      version: 1,
+      questions: {},
+    });
+    return value?.questions && typeof value.questions === "object"
+      ? value.questions
+      : {};
+  }
+
+  async function getStudyUnmatchedQuestion(id) {
+    const questions = await listStudyUnmatchedQuestions();
+    return questions[String(id)] || null;
+  }
+
+  async function saveStudyUnmatchedQuestion(record = {}) {
+    return mutate(async () => {
+      const id = String(record.id || "");
+      if (!id) throw new Error("未匹配答题记录缺少 id");
+      const questions = await listStudyUnmatchedQuestions();
+      questions[id] = {
+        ...record,
+        id,
+        updatedAt: record.updatedAt || new Date().toISOString(),
+      };
+      await writeJson(studyUnmatchedQuestionsFile, {
+        version: 1,
+        questions,
+      });
+      return questions[id];
+    });
+  }
+
   return {
     kind: "local",
     root,
@@ -623,6 +688,12 @@ export function createLocalStore({ dataDir }) {
     saveWeeklyActivityConfig,
     getWeeklyActivityState,
     saveWeeklyActivityState,
+    listStudyRetryStates,
+    getStudyRetryState,
+    saveStudyRetryState,
+    listStudyUnmatchedQuestions,
+    getStudyUnmatchedQuestion,
+    saveStudyUnmatchedQuestion,
     appendTaskLog,
     appendTaskLogs,
     listTaskLogs,

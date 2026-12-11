@@ -48,25 +48,38 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
           );
 
           // 查找答案（异步）
-          let answer = await findAnswer(questionText);
+          const answer = await findAnswer(questionText);
 
           if (answer === null) {
-            answer = 1;
-            gameLogger.verbose(`未找到匹配答案，使用默认答案: ${answer}`);
-          } else {
-            gameLogger.debug(`找到答案: ${answer}`);
+            gameLogger.warn(
+              `题库未找到匹配答案，已停止答题: ${questionText.slice(0, 80)}`,
+            );
+            gameData.value.studyStatus.status = "incomplete";
+            gameData.value.studyStatus.isAnswering = false;
+            gameData.value.studyStatus.error = "题库未找到当前题目的匹配答案";
+            return;
           }
+          gameLogger.debug(`找到答案: ${answer}`);
 
           // 发送答案
           try {
-            client?.send("study_answer", {
-              id: studyId,
-              option: [answer],
-              questionId: [questionId],
-            });
+            await client?.sendWithPromise(
+              "study_answer",
+              {
+                id: studyId,
+                option: [answer],
+                questionId: [questionId],
+              },
+              5000,
+            );
             gameLogger.verbose(`已提交题目 ${i + 1} 的答案: ${answer}`);
           } catch (error) {
             gameLogger.error(`提交答案失败 (题目 ${i + 1}):`, error);
+            gameData.value.studyStatus.status = "incomplete";
+            gameData.value.studyStatus.isAnswering = false;
+            gameData.value.studyStatus.error =
+              error instanceof Error ? error.message : String(error);
+            return;
           }
 
           // 更新已回答题目数量
@@ -100,6 +113,17 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
     gameData.value.studyStatus.thisWeek = isStudyCompleted;
     gameData.value.studyStatus.isCompleted = isStudyCompleted;
     gameData.value.studyStatus.maxCorrectNum = maxCorrectNum;
+    if (isStudyCompleted) {
+      gameData.value.studyStatus.isAnswering = false;
+      gameData.value.studyStatus.status = "completed";
+    } else if (
+      ["claiming_rewards", "verifying"].includes(
+        gameData.value.studyStatus.status,
+      )
+    ) {
+      gameData.value.studyStatus.isAnswering = false;
+      gameData.value.studyStatus.status = "incomplete";
+    }
 
     gameLogger.info(
       `答题状态更新: maxCorrectNum=${maxCorrectNum}, 完成状态=${isStudyCompleted}`,
@@ -126,26 +150,18 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
 
     gameLogger.info("一键答题完成！已尝试领取所有奖励");
 
-    // 更新状态为完成
-    gameData.value.studyStatus.status = "completed";
-
-    // 3秒后重置状态
+    // 奖励请求发送后重新读取角色状态，以 maxCorrectNum 为最终完成依据。
+    gameData.value.studyStatus.status = "verifying";
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    gameData.value.studyStatus = {
-      isAnswering: false,
-      questionCount: 0,
-      answeredCount: 0,
-      status: "",
-      timestamp: null,
-    };
-
-    // 1秒后更新游戏数据
     try {
-      // client?.send('role_getroleinfo', {})
-      client?.debounceSend("role_getroleinfo", {});
+      await client?.debounceSend("role_getroleinfo", {});
       gameLogger.debug("已请求更新角色信息");
     } catch (error) {
       gameLogger.error("请求角色信息更新失败:", error);
+      gameData.value.studyStatus.status = "incomplete";
+      gameData.value.studyStatus.isAnswering = false;
+      gameData.value.studyStatus.error =
+        error instanceof Error ? error.message : String(error);
     }
   });
 };

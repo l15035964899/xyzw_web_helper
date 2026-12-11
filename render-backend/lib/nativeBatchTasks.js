@@ -26,6 +26,11 @@ import {
 import { runCharmPurchaseForClient } from "./nightmareRunner.js";
 import { normalizeSelectedCharmSettings } from "./nightmareSettings.js";
 import { expectedRoleIdFromToken } from "./roleIdentity.js";
+import {
+  getShanghaiDateKey,
+  isStudyCompletedThisWeek,
+  STUDY_TARGET_CORRECT,
+} from "./studyRetryState.js";
 import { getWeirdTowerTaskGate } from "./weeklyActivityState.js";
 import { detectWeeklyStoreState } from "./weeklyStore.js";
 
@@ -37,6 +42,7 @@ const LEGACY_MIN_COLLECT_MS = 60_000;
 const LEGACY_FIRST_REWARD_MS = 300_000;
 const LEGACY_COLLECT_SETTLE_MS = 1_500;
 const TEN_DAY_FREE_GIFT_ID = 17;
+const STUDY_MAX_CONSECUTIVE_ATTEMPTS = 100;
 const ACCOUNT_SETTINGS_DEFAULTS = {
   arenaFormation: 1,
   towerFormation: 1,
@@ -511,43 +517,301 @@ function findStudyAnswer(question, questions) {
       item?.value &&
       (raw.includes(candidate) || candidate.includes(raw))
     ) {
-      return Number(item.value);
+      return { answer: Number(item.value), matched: true };
     }
   }
-  return 1;
+  return { answer: null, matched: false };
 }
 
-async function runStudy(client, token, task) {
+function studyFromResponse(response) {
+  return getRole(response)?.study || {};
+}
+
+async function readStudyState(send, { attempts = 3 } = {}) {
+  let lastError = null;
+  for (let index = 0; index < attempts; index += 1) {
+    try {
+      const response = await send("role_getroleinfo", {}, 8000);
+      const study = studyFromResponse(response);
+      if (Number.isFinite(Number(study?.maxCorrectNum))) return study;
+      lastError = new Error("角色信息未返回答题进度");
+    } catch (error) {
+      lastError = error;
+    }
+    if (index < attempts - 1) await sleep(500);
+  }
+  throw lastError || new Error("无法读取答题进度");
+}
+
+async function runStudyAttempt(
+  client,
+  token,
+  task,
+  {
+    log = () => {},
+    retrySession = null,
+    reviewStore = null,
+    source = "nas",
+  } = {},
+) {
   const { send } = createRunner(client, token, task);
   const response = await send("study_startgame", {}, 10000);
   const questions = await loadStudyQuestions();
   const questionList = response?.questionList || [];
-  const studyId = response?.role?.study?.id;
+  const startStudy = studyFromResponse(response);
+  const studyId = startStudy?.id;
   if (!Array.isArray(questionList) || !studyId) {
+    const study = Object.keys(startStudy).length
+      ? startStudy
+      : await readStudyState(send);
+    if (isStudyCompletedThisWeek(study, new Date())) {
+      await retrySession?.markCompleted(study);
+      return {
+        cmd: "batchStudy",
+        success: true,
+        status: "info",
+        message: `本周答题已经完成，最高答对 ${STUDY_TARGET_CORRECT} 道`,
+        retryImmediately: false,
+      };
+    }
+    const retryState =
+      await retrySession?.deferToNextDay("当前没有可作答题目，答题尚未完成");
     return {
       cmd: "batchStudy",
-      success: true,
-      message: "本周答题已完成或当前没有可作答题目",
+      success: false,
+      status: "warning",
+      deferred: true,
+      retryImmediately: false,
+      nextAttemptDate: retryState?.nextAttemptDate || null,
+      maxCorrectNum: Number(study?.maxCorrectNum) || 0,
+      message: `当前没有可作答题目，但本周答题尚未完成（最高答对 ${Number(study?.maxCorrectNum) || 0}/${STUDY_TARGET_CORRECT}）${retryState?.nextAttemptDate ? `，已登记 ${retryState.nextAttemptDate} 自动重试` : ""}`,
     };
   }
-  for (const question of questionList) {
-    const answer = findStudyAnswer(question.question, questions);
-    client.send("study_answer", {
-      id: studyId,
-      option: [answer],
-      questionId: [question.id],
-    });
-    await sleep(300);
+  if (questions.length === 0) {
+    throw new Error("答题题库加载失败，已停止答题");
   }
-  await sleep(1000);
+
+  const reservation = retrySession
+    ? await retrySession.reserveAttempt()
+    : {
+        allowed: true,
+        attemptNumber: 1,
+        state: null,
+      };
+  if (!reservation.allowed) {
+    const completed = reservation.reason === "completed";
+    return {
+      cmd: "batchStudy",
+      success: completed,
+      status: completed ? "info" : "warning",
+      deferred: !completed,
+      retryImmediately: false,
+      nextAttemptDate: reservation.state?.nextAttemptDate || null,
+      maxCorrectNum: reservation.state?.maxCorrectNum || 0,
+      message: completed ? "本周答题已经完成" : "本周答题当前不可继续",
+    };
+  }
+  await log(`开始今日第 ${reservation.attemptNumber} 轮答题`, "info");
+
+  const answerDelayMs = Math.max(
+    0,
+    Number(task?.options?.studyAnswerDelayMs ?? 300),
+  );
+  const rewardDelayMs = Math.max(
+    0,
+    Number(task?.options?.studyRewardDelayMs ?? 200),
+  );
+  const settleDelayMs = Math.max(
+    0,
+    Number(task?.options?.studySettleDelayMs ?? 1000),
+  );
+
+  for (const [index, question] of questionList.entries()) {
+    if (!client.connected) {
+      throw Object.assign(
+        new Error(
+          `答题过程中连接已断开，已确认完成 ${index}/${questionList.length} 道`,
+        ),
+        { connectionClosed: true },
+      );
+    }
+    const match = findStudyAnswer(question.question, questions);
+    if (!match.matched) {
+      const questionText = String(question.question || "").trim();
+      const message = `题库未找到匹配答案，已停止答题：${questionText.slice(0, 80)}`;
+      await reviewStore?.record({
+        question: questionText,
+        token,
+        task,
+        source,
+        error: message,
+      });
+      throw new Error(`${message}（题目已记录待复核）`);
+    }
+    await send(
+      "study_answer",
+      {
+        id: studyId,
+        option: [match.answer],
+        questionId: [question.id],
+      },
+      8000,
+    );
+    if (answerDelayMs > 0) await sleep(answerDelayMs);
+  }
+  if (settleDelayMs > 0) await sleep(settleDelayMs);
+
+  const study = await readStudyState(send);
+  const maxCorrectNum = Number(study.maxCorrectNum) || 0;
+  const completed = isStudyCompletedThisWeek(study, new Date());
+  const retryState = await retrySession?.recordAttempt({
+    completed,
+    maxCorrectNum,
+  });
+  if (!completed) {
+    await log(
+      `今日第 ${reservation.attemptNumber} 轮未完成，当前最高答对 ${maxCorrectNum}/${STUDY_TARGET_CORRECT}`,
+      "warning",
+    );
+    return {
+      cmd: "batchStudy",
+      success: false,
+      status: "warning",
+      deferred: true,
+      retryImmediately: true,
+      attemptNumber: reservation.attemptNumber,
+      nextAttemptDate: retryState?.nextAttemptDate || null,
+      maxCorrectNum,
+      message: `本轮答题未完成：已确认 ${questionList.length} 个答案，当前最高答对 ${maxCorrectNum}/${STUDY_TARGET_CORRECT}`,
+    };
+  }
+
+  let rewardsSent = 0;
   for (let rewardId = 1; rewardId <= 10; rewardId += 1) {
-    client.send("study_claimreward", { rewardId });
-    await sleep(200);
+    if (!client.connected) {
+      throw Object.assign(
+        new Error(
+          `领取答题奖励时连接已断开，已发送 ${rewardsSent}/10 个领取请求`,
+        ),
+        { connectionClosed: true },
+      );
+    }
+    const seq = client.send("study_claimreward", { rewardId });
+    if (!seq) {
+      throw Object.assign(
+        new Error(
+          `领取答题奖励时连接已断开，已发送 ${rewardsSent}/10 个领取请求`,
+        ),
+        { connectionClosed: true },
+      );
+    }
+    rewardsSent += 1;
+    if (rewardDelayMs > 0) await sleep(rewardDelayMs);
   }
+  await log(
+    `本周答题完成，服务器最高答对 ${maxCorrectNum}/${STUDY_TARGET_CORRECT}，已发送 ${rewardsSent} 个奖励领取请求`,
+    "info",
+  );
   return {
     cmd: "batchStudy",
     success: true,
-    message: `自动回答 ${questionList.length} 道题并尝试领取全部奖励`,
+    retryImmediately: false,
+    attemptNumber: reservation.attemptNumber,
+    maxCorrectNum,
+    message: `本周答题完成，最高答对 ${maxCorrectNum}/${STUDY_TARGET_CORRECT}；已发送 ${rewardsSent} 个奖励领取请求`,
+  };
+}
+
+async function runStudy(
+  client,
+  token,
+  task,
+  {
+    log = () => {},
+    studyRetryStore = null,
+    studyReviewStore = null,
+    source = "nas",
+  } = {},
+) {
+  const retrySession = studyRetryStore
+    ? await studyRetryStore.sessionForToken(token)
+    : null;
+  const initialStatus = retrySession ? await retrySession.status() : null;
+  if (initialStatus?.status === "completed") {
+    return {
+      cmd: "batchStudy",
+      success: true,
+      status: "info",
+      message: "本周答题已经完成，无需重复作答",
+    };
+  }
+  if (
+    initialStatus?.nextAttemptDate &&
+    initialStatus.nextAttemptDate > getShanghaiDateKey(new Date())
+  ) {
+    return {
+      cmd: "batchStudy",
+      success: false,
+      status: "warning",
+      deferred: true,
+      nextAttemptDate: initialStatus.nextAttemptDate,
+      maxCorrectNum: initialStatus.maxCorrectNum,
+      message: `游戏今日答题次数已用完，已登记 ${initialStatus.nextAttemptDate} 自动重试`,
+    };
+  }
+  const maxAttempts = retrySession
+    ? STUDY_MAX_CONSECUTIVE_ATTEMPTS
+    : Math.max(1, Number(task?.options?.studyAttempts ?? 1));
+
+  const retryDelayMs = Math.max(
+    0,
+    Number(task?.options?.studyRetryDelayMs ?? 1500),
+  );
+  let lastResult = null;
+  for (let index = 0; index < maxAttempts; index += 1) {
+    try {
+      lastResult = await runStudyAttempt(client, token, task, {
+        log,
+        retrySession,
+        reviewStore: studyReviewStore,
+        source,
+      });
+    } catch (error) {
+      if (/\[?3100080\]?|今日答题次数已用完/.test(String(error.message))) {
+        const retryState = await retrySession?.deferToNextDay(error.message);
+        await log(
+          `游戏今日答题次数已用完，已登记 ${retryState?.nextAttemptDate || "次日"} 自动重试`,
+          "warning",
+        );
+        return {
+          cmd: "batchStudy",
+          success: false,
+          status: "warning",
+          deferred: true,
+          nextAttemptDate: retryState?.nextAttemptDate || null,
+          maxCorrectNum: initialStatus?.maxCorrectNum || 0,
+          message: `游戏今日答题次数已用完，已登记 ${retryState?.nextAttemptDate || "次日"} 自动重试`,
+        };
+      }
+      await retrySession?.recordError(error.message);
+      throw error;
+    }
+    if (lastResult.success) return lastResult;
+    if (!lastResult.retryImmediately) {
+      return lastResult;
+    }
+    if (retryDelayMs > 0) await sleep(retryDelayMs);
+  }
+
+  const finalStatus = retrySession ? await retrySession.status() : null;
+  return {
+    ...lastResult,
+    cmd: "batchStudy",
+    success: false,
+    status: "warning",
+    deferred: true,
+    nextAttemptDate: finalStatus?.nextAttemptDate || null,
+    message: `答题连续尝试仍未完成，当前最高答对 ${finalStatus?.maxCorrectNum ?? lastResult?.maxCorrectNum ?? 0}/${STUDY_TARGET_CORRECT}`,
   };
 }
 
@@ -2407,7 +2671,14 @@ export async function runNativeBatchTask(key, client, context) {
     case "climbWeirdTower":
       return [await runClimbWeirdTower(client, token, task, context)];
     case "batchStudy":
-      return [await runStudy(client, token, task)];
+      return [
+        await runStudy(client, token, task, {
+          log: context.log,
+          studyRetryStore: context.studyRetryStore,
+          studyReviewStore: context.studyReviewStore,
+          source: context.source,
+        }),
+      ];
     case "batchOpenBox":
       return [await runOpenBox(client, token, task)];
     case "batchOpenBoxByPoints":

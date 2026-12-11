@@ -6,12 +6,299 @@ import {
   NATIVE_TASK_CATALOG,
   runNativeBatchTask,
 } from "../render-backend/lib/nativeBatchTasks.js";
+import { StudyRetryStateStore } from "../render-backend/lib/studyRetryState.js";
 import { availableTasks } from "../src/utils/batch/constants.js";
 import { calculateWeeklyActivityState } from "../src/utils/weeklyActivity.js";
 
 function token() {
   return { id: "account-a", name: "测试账号" };
 }
+
+const STUDY_QUESTION = "《三国演义》中，「大意失街亭」的是马谩？";
+
+function createStudyClient({
+  totalQuestions = 10,
+  correctAnswerIndexes = new Set(),
+  disconnectAtAnswer = null,
+  gameExhaustAtStart = null,
+} = {}) {
+  const beginTime = Math.floor(Date.now() / 1000);
+  const answerCalls = [];
+  const rewardCalls = [];
+  let maxCorrectNum = 0;
+  let startCalls = 0;
+
+  return {
+    connected: true,
+    answerCalls,
+    rewardCalls,
+    get startCalls() {
+      return startCalls;
+    },
+    async sendWithPromise(cmd, params = {}) {
+      if (cmd === "study_startgame") {
+        startCalls += 1;
+        if (gameExhaustAtStart !== null && startCalls >= gameExhaustAtStart) {
+          throw new Error("[3100080] 今日答题次数已用完");
+        }
+        return {
+          questionList: Array.from({ length: totalQuestions }, (_, index) => ({
+            id: index + 1,
+            question: STUDY_QUESTION,
+          })),
+          role: {
+            study: {
+              id: 9001,
+              maxCorrectNum,
+              beginTime,
+            },
+          },
+        };
+      }
+      if (cmd === "study_answer") {
+        if (
+          disconnectAtAnswer !== null &&
+          answerCalls.length >= disconnectAtAnswer
+        ) {
+          this.connected = false;
+          throw Object.assign(new Error("连接已断开"), {
+            connectionClosed: true,
+          });
+        }
+        answerCalls.push(params);
+        if (correctAnswerIndexes.has(answerCalls.length - 1)) {
+          maxCorrectNum += 1;
+        }
+        return {
+          role: {
+            study: {
+              maxCorrectNum,
+              beginTime,
+            },
+          },
+        };
+      }
+      if (cmd === "role_getroleinfo") {
+        return {
+          role: {
+            study: {
+              maxCorrectNum,
+              beginTime,
+            },
+          },
+        };
+      }
+      return {};
+    },
+    send(cmd, params = {}) {
+      if (!this.connected) return undefined;
+      if (cmd === "study_claimreward") rewardCalls.push(params);
+      return rewardCalls.length || 1;
+    },
+  };
+}
+
+const STUDY_TEST_OPTIONS = {
+  studyAnswerDelayMs: 0,
+  studyRewardDelayMs: 0,
+  studySettleDelayMs: 0,
+  studyRetryDelayMs: 0,
+};
+
+test("batch study waits for every answer and verifies weekly completion", async () => {
+  const client = createStudyClient({
+    correctAnswerIndexes: new Set(Array.from({ length: 10 }, (_, i) => i)),
+  });
+
+  const results = await runNativeBatchTask("batchStudy", client, {
+    token: token(),
+    task: { options: STUDY_TEST_OPTIONS },
+  });
+
+  assert.equal(client.answerCalls.length, 10);
+  assert.equal(client.rewardCalls.length, 10);
+  assert.equal(results[0].success, true);
+  assert.match(results[0].message, /最高答对 10\/10/);
+});
+
+test("batch study remains pending when the server reports fewer than 10 correct", async () => {
+  const client = createStudyClient({
+    correctAnswerIndexes: new Set([0, 1]),
+  });
+
+  const results = await runNativeBatchTask("batchStudy", client, {
+    token: token(),
+    task: { options: STUDY_TEST_OPTIONS },
+  });
+
+  assert.equal(client.answerCalls.length, 10);
+  assert.equal(client.rewardCalls.length, 0);
+  assert.equal(results[0].success, false);
+  assert.equal(results[0].status, "warning");
+  assert.equal(results[0].deferred, true);
+  assert.match(results[0].message, /最高答对 2\/10/);
+});
+
+test("batch study fails instead of reporting success after a mid-answer disconnect", async () => {
+  const client = createStudyClient({
+    correctAnswerIndexes: new Set([0, 1]),
+    disconnectAtAnswer: 2,
+  });
+
+  await assert.rejects(
+    runNativeBatchTask("batchStudy", client, {
+      token: token(),
+      task: { options: STUDY_TEST_OPTIONS },
+    }),
+    /连接已断开/,
+  );
+  assert.equal(client.answerCalls.length, 2);
+  assert.equal(client.rewardCalls.length, 0);
+});
+
+test("batch study records an unmatched question for periodic review", async () => {
+  const recorded = [];
+  const client = {
+    connected: true,
+    async sendWithPromise(cmd) {
+      if (cmd === "study_startgame") {
+        return {
+          questionList: [{ id: 1, question: "题库中没有的新题目？" }],
+          role: {
+            study: {
+              id: 9001,
+              maxCorrectNum: 0,
+              beginTime: Math.floor(Date.now() / 1000),
+            },
+          },
+        };
+      }
+      return {};
+    },
+    send() {
+      return 1;
+    },
+  };
+
+  await assert.rejects(
+    runNativeBatchTask("batchStudy", client, {
+      token: token(),
+      task: { options: STUDY_TEST_OPTIONS },
+      source: "nas-manual",
+      studyReviewStore: {
+        async record(entry) {
+          recorded.push(entry);
+        },
+      },
+    }),
+    /题目已记录待复核/,
+  );
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].question, "题库中没有的新题目？");
+  assert.equal(recorded[0].token.id, "account-a");
+  assert.equal(recorded[0].source, "nas-manual");
+});
+
+test("batch study treats an already completed current-week quiz as a successful skip", async () => {
+  const client = {
+    connected: true,
+    async sendWithPromise(cmd) {
+      if (cmd === "study_startgame") {
+        return {
+          role: {
+            study: {
+              maxCorrectNum: 10,
+              beginTime: Math.floor(Date.now() / 1000),
+            },
+          },
+        };
+      }
+      return {};
+    },
+    send() {
+      throw new Error("already completed quiz must not send rewards");
+    },
+  };
+
+  const results = await runNativeBatchTask("batchStudy", client, {
+    token: token(),
+    task: { options: STUDY_TEST_OPTIONS },
+  });
+
+  assert.equal(results[0].success, true);
+  assert.equal(results[0].status, "info");
+  assert.match(results[0].message, /已经完成/);
+});
+
+test("batch study does not accept a previous week's max score as completion", async () => {
+  const oldBeginTime = Math.floor(Date.now() / 1000) - 30 * 24 * 60 * 60;
+  const client = {
+    connected: true,
+    async sendWithPromise(cmd) {
+      if (cmd === "study_startgame" || cmd === "role_getroleinfo") {
+        return {
+          role: {
+            study: {
+              maxCorrectNum: 10,
+              beginTime: oldBeginTime,
+            },
+          },
+        };
+      }
+      return {};
+    },
+    send() {
+      throw new Error("incomplete quiz must not send rewards");
+    },
+  };
+
+  const results = await runNativeBatchTask("batchStudy", client, {
+    token: token(),
+    task: { options: STUDY_TEST_OPTIONS },
+  });
+
+  assert.equal(results[0].success, false);
+  assert.equal(results[0].deferred, true);
+  assert.match(results[0].message, /尚未完成/);
+});
+
+test("batch study continues until the game reports attempts exhausted", async () => {
+  const records = {};
+  const retryStore = new StudyRetryStateStore({
+    dataStore: {
+      async listStudyRetryStates() {
+        return { ...records };
+      },
+      async getStudyRetryState(tokenId) {
+        return records[String(tokenId)] || null;
+      },
+      async saveStudyRetryState(state) {
+        records[state.tokenId] = { ...state };
+        return { ...state };
+      },
+    },
+  });
+  const client = createStudyClient({
+    correctAnswerIndexes: new Set([0, 1]),
+    gameExhaustAtStart: 4,
+  });
+
+  const results = await runNativeBatchTask("batchStudy", client, {
+    token: token(),
+    task: { options: STUDY_TEST_OPTIONS },
+    studyRetryStore: retryStore,
+  });
+
+  assert.equal(client.answerCalls.length, 30);
+  assert.equal(client.rewardCalls.length, 0);
+  assert.equal(results[0].success, false);
+  assert.equal(results[0].deferred, true);
+  assert.match(results[0].message, /今日答题次数已用完/);
+  assert.match(results[0].message, /自动重试/);
+  assert.equal(client.startCalls, 4);
+  assert.equal(records["account-a"].attemptsToday, 3);
+  assert.equal(records["account-a"].status, "waiting-next-day");
+});
 
 test("server task picker exposes only active native choices while keeping removed choices executable", () => {
   assert.deepEqual(

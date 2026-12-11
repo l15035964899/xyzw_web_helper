@@ -240,6 +240,15 @@ export async function runServerSchedule(taskId, request = requestBatchServer) {
   });
 }
 
+export async function runServerStudy(tokenIds, request = requestBatchServer) {
+  return request("/api/study/run", {
+    method: "POST",
+    body: {
+      token_ids: [...new Set((tokenIds || []).map(String).filter(Boolean))],
+    },
+  });
+}
+
 export async function previewServerCron(
   cronExpression,
   request = requestBatchServer,

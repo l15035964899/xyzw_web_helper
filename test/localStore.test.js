@@ -172,6 +172,45 @@ test("local store persists tokens, tasks and task logs", async (t) => {
     "black_market",
   );
   assert.equal((await reloaded.getWeeklyActivityState()).towerPhase, "climb");
+
+  await store.saveStudyRetryState({
+    tokenId: token.id,
+    tokenName: token.name,
+    weekKey: "2026-12-07",
+    attemptDate: "2026-12-07",
+    attemptsToday: 3,
+    maxCorrectNum: 2,
+    status: "waiting-next-day",
+    nextAttemptDate: "2026-12-08",
+  });
+  assert.equal((await reloaded.getStudyRetryState(token.id)).attemptsToday, 3);
+  assert.equal(
+    (await reloaded.getStudyRetryState(token.id)).nextAttemptDate,
+    "2026-12-08",
+  );
+  assert.equal(
+    (await fs.stat(path.join(directory, "study-retry-state.json"))).mode &
+      0o777,
+    0o600,
+  );
+
+  await store.saveStudyUnmatchedQuestion({
+    id: "question-review-a",
+    question: "未匹配题目？",
+    normalizedQuestion: "未匹配题目?",
+    count: 2,
+    firstSeenAt: "2026-12-08T12:00:00.000Z",
+    lastSeenAt: "2026-12-08T12:05:00.000Z",
+  });
+  assert.equal(
+    (await reloaded.getStudyUnmatchedQuestion("question-review-a")).count,
+    2,
+  );
+  assert.equal(
+    (await fs.stat(path.join(directory, "study-unmatched-questions.json")))
+      .mode & 0o777,
+    0o600,
+  );
 });
 
 test("local store keeps the newest token session and private BIN credentials", async (t) => {

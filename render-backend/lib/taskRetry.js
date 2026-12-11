@@ -1,7 +1,12 @@
 export const DEFAULT_FAILED_TASK_RETRY_DELAY_MS = 30 * 60 * 1000;
 export const DEFERRED_LEGACY_FOLLOWUP_DELAY_MS = 6 * 60 * 1000;
 export const AUTO_RETRY_TASK_KEYS = new Set([
+  "batchStudy",
+  "activity_claimrolluppack",
+  "activity_buystoregoods",
   "batchLegacyClaim",
+  "clubMonthlyStorePurchase",
+  "clubWeeklyStorePurchase",
   "claimHangUpRewards",
   "resetBottles",
 ]);
@@ -25,9 +30,11 @@ function selectedTaskKeys(task) {
 }
 
 export function shouldRetryTaskAutomatically(task, source) {
+  const taskKeys = selectedTaskKeys(task);
   return (
     AUTO_RETRY_SOURCES.has(source) &&
-    selectedTaskKeys(task).some((key) => AUTO_RETRY_TASK_KEYS.has(key))
+    taskKeys.length > 0 &&
+    taskKeys.every((key) => AUTO_RETRY_TASK_KEYS.has(key))
   );
 }
 

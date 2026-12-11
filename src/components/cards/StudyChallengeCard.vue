@@ -17,8 +17,21 @@
       <p class="description">没有什么可以阻挡我求知的欲望！</p>
     </template>
     <template #action>
-      <a-button v-if="!study.thisWeek" status="primary" @click="startStudy">
-        🎯 一键答题.
+      <a-button
+        v-if="
+          !study.thisWeek &&
+          (isSameGameValue(study.status, '') ||
+            isSameGameValue(study.status, 'idel') ||
+            isSameGameValue(study.status, 'incomplete'))
+        "
+        status="primary"
+        @click="startStudy"
+      >
+        {{
+          isSameGameValue(study.status, "incomplete")
+            ? "继续答题"
+            : "🎯 一键答题."
+        }}
       </a-button>
       <a-button
         v-if="!study.thisWeek && isSameGameValue(study.status, 'starting')"
@@ -42,6 +55,20 @@
         :disabled="true"
       >
         正在领取奖励...
+      </a-button>
+      <a-button
+        v-if="!study.thisWeek && isSameGameValue(study.status, 'verifying')"
+        status="warning"
+        :disabled="true"
+      >
+        正在核对答题结果...
+      </a-button>
+      <a-button
+        v-if="!study.thisWeek && isSameGameValue(study.status, 'incomplete')"
+        status="error"
+        :disabled="true"
+      >
+        尚未完成：最高答对 {{ study.maxCorrectNum || 0 }}/10
       </a-button>
       <a-button
         v-if="!study.thisWeek && isSameGameValue(study.status, 'completed')"
@@ -77,7 +104,8 @@ const startStudy = async () => {
   if (!tokenStore.selectedToken || study.value.thisWeek) return;
   if (
     !isSameGameValue(study.value.status, "") &&
-    !isSameGameValue(study.value.status, "idel")
+    !isSameGameValue(study.value.status, "idel") &&
+    !isSameGameValue(study.value.status, "incomplete")
   )
     return;
   console.log("开始答题", study.value);

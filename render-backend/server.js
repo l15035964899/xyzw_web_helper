@@ -67,6 +67,13 @@ import {
   findDuplicateExpectedRoles,
   verifyTokenRoleIdentity,
 } from "./lib/roleIdentity.js";
+import { StudyQuestionReviewStore } from "./lib/studyQuestionReview.js";
+import {
+  getShanghaiDateKey,
+  getShanghaiWeekKey,
+  STUDY_RETRY_CRON,
+  StudyRetryStateStore,
+} from "./lib/studyRetryState.js";
 import {
   createFailedTaskRetryScheduler,
   DEFERRED_LEGACY_FOLLOWUP_DELAY_MS,
@@ -148,6 +155,8 @@ app.use(express.json({ limit: "2mb" }));
 // ==================== 数据存储 ====================
 const dataStore = createDataStore(process.env);
 const weeklyActivityStateStore = new WeeklyActivityStateStore({ dataStore });
+const studyRetryStateStore = new StudyRetryStateStore({ dataStore });
+const studyQuestionReviewStore = new StudyQuestionReviewStore({ dataStore });
 
 // ==================== 任务定义 ====================
 const LEGACY_TASK_DEFINITIONS = {
@@ -2050,6 +2059,18 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
                 token,
                 task,
                 weeklyActivityState,
+                studyRetryStore: studyRetryStateStore,
+                studyReviewStore: studyQuestionReviewStore,
+                source,
+                log: (message, type = "info") => {
+                  void addTaskRunLog(`${token.name}: ${message}`, {
+                    type,
+                    taskType: key,
+                    token,
+                    runId,
+                    source,
+                  });
+                },
               })
             : await client.executeBatch(taskDef.commands, 800);
 
@@ -2647,6 +2668,47 @@ function registerCron(task) {
   }
 }
 
+async function runDueStudyRetries() {
+  const now = new Date();
+  const dueRecords = await studyRetryStateStore.listDue(now);
+  if (dueRecords.length === 0) return { status: "idle", accounts: [] };
+
+  const enabledTokens = await dataStore.listTokens({ enabledOnly: true });
+  const tokenMap = new Map(
+    enabledTokens.map((token) => [String(token.id), token]),
+  );
+  const accounts = dueRecords
+    .map((record) => tokenMap.get(String(record.tokenId)))
+    .filter(Boolean);
+  if (accounts.length === 0) {
+    return { status: "skipped", accounts: [] };
+  }
+
+  const task = {
+    id: "study-daily-retry",
+    name: "答题每日补答",
+    enabled: true,
+    cron_expr: process.env.STUDY_RETRY_CRON || STUDY_RETRY_CRON,
+    priority: 1,
+    selected_tasks: ["batchStudy"],
+    selected_tokens: accounts.map((token) => String(token.id)),
+    options: {},
+  };
+  await logToDb(
+    task.id,
+    null,
+    "studyRetryQueue",
+    "info",
+    `答题每日补答开始，共 ${accounts.length} 个账号：${accounts.map((token) => token.name).join("、")}`,
+    { source: "nas-study-retry", level: "info" },
+  );
+  await executeTask(task, { source: "nas-study-retry" });
+  return {
+    status: "completed",
+    accounts: accounts.map((token) => String(token.id)),
+  };
+}
+
 async function init() {
   addLog("INFO", "server", "服务器启动中...");
   addLog(
@@ -2705,6 +2767,27 @@ async function init() {
         );
       } catch (error) {
         addLog("ERROR", "weeklyActivity", `周五 12:05 周常刷新失败`, {
+          error: error.message,
+        });
+      }
+    },
+    { timezone: "Asia/Shanghai" },
+  );
+
+  cron.schedule(
+    process.env.STUDY_RETRY_CRON || STUDY_RETRY_CRON,
+    async () => {
+      try {
+        const result = await runDueStudyRetries();
+        if (result.status === "completed") {
+          addLog(
+            "INFO",
+            "studyRetry",
+            `答题每日补答已处理 ${result.accounts.length} 个账号`,
+          );
+        }
+      } catch (error) {
+        addLog("ERROR", "studyRetry", `答题每日补答失败`, {
           error: error.message,
         });
       }
@@ -2806,6 +2889,81 @@ app.post("/api/weekly-activity/refresh", async (req, res) => {
     res.json(state);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/study-retry/status", async (req, res) => {
+  try {
+    const now = new Date();
+    const accounts = await studyRetryStateStore.list(now);
+    const dueAccounts = await studyRetryStateStore.listDue(now);
+    res.json({
+      status: "ok",
+      timezone: "Asia/Shanghai",
+      dateKey: getShanghaiDateKey(now),
+      weekKey: getShanghaiWeekKey(now),
+      attemptLimit: null,
+      retryCron: process.env.STUDY_RETRY_CRON || STUDY_RETRY_CRON,
+      dueTokenIds: dueAccounts.map((record) => record.tokenId),
+      accounts,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/study/unmatched-questions", async (req, res) => {
+  try {
+    res.json({
+      status: "ok",
+      file: "data/study-unmatched-questions.json",
+      questions: await studyQuestionReviewStore.list(),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/study/run", async (req, res) => {
+  try {
+    const tokenIds = [
+      ...new Set((req.body?.token_ids || []).map(String).filter(Boolean)),
+    ];
+    if (tokenIds.length === 0) {
+      return res.status(400).json({ error: "请至少选择一个答题账号" });
+    }
+    const accounts = await dataStore.listTokens({ enabledOnly: true });
+    const enabledIds = new Set(accounts.map((account) => String(account.id)));
+    const missing = tokenIds.filter((tokenId) => !enabledIds.has(tokenId));
+    if (missing.length > 0) {
+      return res.status(400).json({
+        error: `账号不存在、已停用或尚未同步到服务器：${missing.join(", ")}`,
+      });
+    }
+
+    const taskId = `study-manual-${randomUUID()}`;
+    const task = {
+      id: taskId,
+      name: "手动一键答题",
+      enabled: true,
+      cron_expr: "0 0 1 1 *",
+      priority: 10,
+      selected_tasks: ["batchStudy"],
+      selected_tokens: tokenIds,
+      options: {},
+    };
+    executeTask(task, { source: "nas-manual" }).catch((error) =>
+      addLog("ERROR", "study", `手动答题启动失败: ${error.message}`, {
+        taskId,
+      }),
+    );
+    res.status(202).json({
+      status: "running",
+      taskId,
+      accountCount: tokenIds.length,
+    });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
   }
 });
 

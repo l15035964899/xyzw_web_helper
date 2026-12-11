@@ -18,6 +18,8 @@ function createSupabaseStore(url, key) {
   const pushingRunStates = {};
   let weeklyActivityConfig = null;
   let weeklyActivityState = null;
+  const studyRetryStates = {};
+  const studyUnmatchedQuestions = {};
 
   async function listTokens({ enabledOnly = false } = {}) {
     let query = supabase.from("tokens").select("*").order("created_at");
@@ -231,6 +233,44 @@ function createSupabaseStore(url, key) {
     return { ...weeklyActivityState };
   }
 
+  async function listStudyRetryStates() {
+    return { ...studyRetryStates };
+  }
+
+  async function getStudyRetryState(tokenId) {
+    return studyRetryStates[String(tokenId)] || null;
+  }
+
+  async function saveStudyRetryState(state = {}) {
+    const tokenId = String(state.tokenId || "");
+    if (!tokenId) throw new Error("答题重试状态缺少 tokenId");
+    studyRetryStates[tokenId] = {
+      ...state,
+      tokenId,
+      updatedAt: state.updatedAt || new Date().toISOString(),
+    };
+    return { ...studyRetryStates[tokenId] };
+  }
+
+  async function listStudyUnmatchedQuestions() {
+    return { ...studyUnmatchedQuestions };
+  }
+
+  async function getStudyUnmatchedQuestion(id) {
+    return studyUnmatchedQuestions[String(id)] || null;
+  }
+
+  async function saveStudyUnmatchedQuestion(record = {}) {
+    const id = String(record.id || "");
+    if (!id) throw new Error("未匹配答题记录缺少 id");
+    studyUnmatchedQuestions[id] = {
+      ...record,
+      id,
+      updatedAt: record.updatedAt || new Date().toISOString(),
+    };
+    return { ...studyUnmatchedQuestions[id] };
+  }
+
   return {
     kind: "supabase",
     init: async () => {},
@@ -259,6 +299,12 @@ function createSupabaseStore(url, key) {
     saveWeeklyActivityConfig,
     getWeeklyActivityState,
     saveWeeklyActivityState,
+    listStudyRetryStates,
+    getStudyRetryState,
+    saveStudyRetryState,
+    listStudyUnmatchedQuestions,
+    getStudyUnmatchedQuestion,
+    saveStudyUnmatchedQuestion,
     appendTaskLog,
     appendTaskLogs,
     listTaskLogs,
