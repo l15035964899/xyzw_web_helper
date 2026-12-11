@@ -16,4 +16,5 @@
 - [俱乐部月度/周度商店与按账号配置](docs/handoff/requirements/club-monthly-stores.md)
 - [服务器迁移](docs/handoff/requirements/server-deployment.md)
 - [服务器界面文案](docs/handoff/requirements/server-branding.md)
+- [自动蟠桃浏览器执行器](docs/handoff/requirements/peach-browser-automation.md)
 - [后续功能路线](docs/handoff/requirements/future-roadmap.md)

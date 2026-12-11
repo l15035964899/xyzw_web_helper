@@ -48,7 +48,8 @@ pushing-runs.json
 
 - Linux x86_64 或 ARM64。
 - Docker 24+ 和 Compose v2。
-- 2 核 CPU、2 GB 内存起步；多账号高并发建议 4 核、4 GB。
+- 2 核 CPU、2 GB 内存可运行主服务；如果部署蟠桃 Chromium 执行器，建议至少
+  4 核、4 GB 运行单账号，8 GB 以上再评估多账号。
 - 至少 10 GB 可用磁盘，日志保留和镜像历史另计。
 - 磁盘不能使用会在长时间无访问后卸载的网络盘。
 - 服务器时钟开启 NTP，容器设置 `TZ=Asia/Shanghai`。
