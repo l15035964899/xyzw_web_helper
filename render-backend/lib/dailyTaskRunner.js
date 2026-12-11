@@ -116,6 +116,16 @@ const getTodayBossId = (dailyTime) => {
   return DAY_BOSS_MAP[dayOfWeek];
 };
 
+function isPointRewardAcknowledgementError(error) {
+  const message = String(error?.message || error || "");
+  return String(error?.code) === "200020" || /\b200020\b/.test(message);
+}
+
+function isPointRewardClaimed(role, weekly, rewardId) {
+  const rewards = role?.dailyTask?.[weekly ? "weekReward" : "dailyReward"];
+  return rewards?.[rewardId] === true;
+}
+
 export function isBusinessServerError(message = "") {
   return /服务器错误:\s*\d+/.test(message) || /^\[-?\d+\]/.test(message);
 }
@@ -193,6 +203,37 @@ export class DailyTaskRunner {
       }
       throw error;
     }
+  }
+
+  async claimPointReward(tokenId, weekly, rewardId) {
+    const description = `领取${weekly ? "周常" : "日常"}积分奖励${rewardId}`;
+    const cmd = weekly ? "task_claimweekreward" : "task_claimdailyreward";
+    this.log(`执行: ${description}`);
+    try {
+      // Keep executeGameCommand free to use its normal delay and cancellation checks.
+      await this.executeGameCommand(tokenId, cmd, { rewardId });
+    } catch (error) {
+      if (error.expectedSkip) throw error;
+      if (isPointRewardAcknowledgementError(error)) {
+        await this.refreshServerRole(tokenId);
+        if (isPointRewardClaimed(this.roleData, weekly, rewardId)) {
+          this.log(
+            `${description} - 服务器返回 [200020]，重新读取角色确认已领取，按成功继续`,
+            "warning",
+          );
+          return;
+        }
+      }
+      const token = this.tokenStore.gameTokens.find(
+        (entry) => entry.id === tokenId,
+      );
+      this.log(
+        `[${token?.name || tokenId}] ${description} - 失败: ${error.message}`,
+        "error",
+      );
+      throw error;
+    }
+    this.log(`${description} - 成功`, "success");
   }
 
   async purchaseDailyBlackMarket(tokenId) {
@@ -989,12 +1030,7 @@ export class DailyTaskRunner {
           );
           for (const rewardId of ids) {
             this.throwIfInterrupted(tokenId);
-            await this.executeGameCommand(
-              tokenId,
-              weekly ? "task_claimweekreward" : "task_claimdailyreward",
-              { rewardId },
-              `领取${weekly ? "周常" : "日常"}积分奖励${rewardId}`,
-            );
+            await this.claimPointReward(tokenId, weekly, rewardId);
           }
         },
       });

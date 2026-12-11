@@ -11,13 +11,14 @@ const { DailyTaskRunner } = await loadModule(
     "@/utils/roleIdentity": roleIdentity,
   },
 );
-const { selectDailyBox } = await loadModule(
-  new URL("../render-backend/lib/dailyTaskRunner.js", import.meta.url),
-  {
-    "./dailyTaskState.js": stateHelpers,
-    "./roleIdentity.js": roleIdentity,
-  },
-);
+const { DailyTaskRunner: BackendDailyTaskRunner, selectDailyBox } =
+  await loadModule(
+    new URL("../render-backend/lib/dailyTaskRunner.js", import.meta.url),
+    {
+      "./dailyTaskState.js": stateHelpers,
+      "./roleIdentity.js": roleIdentity,
+    },
+  );
 const definitions = [
   [1, 1, 1],
   [2, 2, 1],
@@ -122,8 +123,8 @@ function fixture(progress = {}) {
       return {};
     },
   };
-  const runner = () =>
-    new DailyTaskRunner(
+  const runner = (Runner = DailyTaskRunner) =>
+    new Runner(
       store,
       { commandDelay: 0, taskDelay: 0 },
       {
@@ -305,6 +306,69 @@ test("point rewards only include server-confirmed eligible unclaimed IDs", async
     [1],
   );
 });
+
+for (const [implementation, Runner] of [
+  ["browser", DailyTaskRunner],
+  ["backend", BackendDailyTaskRunner],
+]) {
+  test(`${implementation} point reward 200020 is reconciled only after the server records the claim`, async () => {
+    const f = fixture();
+    f.role.dailyTask.dailyPoint = 40;
+    const logs = [];
+    let rewardTwoRequests = 0;
+    const send = f.store.sendMessageWithPromise;
+    f.store.sendMessageWithPromise = async (...args) => {
+      const [, cmd, params] = args;
+      if (cmd === "task_claimdailyreward" && params.rewardId === 2) {
+        rewardTwoRequests++;
+        await send(...args);
+        throw new Error("服务器错误: 200020 - 出了点小问题");
+      }
+      return send(...args);
+    };
+
+    const result = await f
+      .runner(Runner)
+      .run("account-a", { onLog: (entry) => logs.push(entry) }, settings);
+
+    assert.equal(rewardTwoRequests, 1);
+    assert.equal(f.role.dailyTask.dailyReward[2], true);
+    assert.equal(result.failed, 0);
+    assert.equal(result.remainingRewards, 0);
+    assert.equal(result.incomplete, 0);
+    assert.ok(
+      logs.some(
+        (entry) =>
+          entry.type === "warning" &&
+          entry.message.includes("200020") &&
+          entry.message.includes("确认已领取"),
+      ),
+    );
+  });
+
+  test(`${implementation} point reward 200020 remains failed when the fresh server state is unclaimed`, async () => {
+    const f = fixture();
+    f.role.dailyTask.dailyPoint = 40;
+    let rewardTwoRequests = 0;
+    const send = f.store.sendMessageWithPromise;
+    f.store.sendMessageWithPromise = async (...args) => {
+      const [, cmd, params] = args;
+      if (cmd === "task_claimdailyreward" && params.rewardId === 2) {
+        rewardTwoRequests++;
+        throw new Error("服务器错误: 200020 - 出了点小问题");
+      }
+      return send(...args);
+    };
+
+    const result = await f.runner(Runner).run("account-a", {}, settings);
+
+    assert.equal(rewardTwoRequests, 1);
+    assert.notEqual(f.role.dailyTask.dailyReward[2], true);
+    assert.equal(result.failed, 1);
+    assert.equal(result.remainingRewards, 1);
+    assert.equal(result.incomplete, 2);
+  });
+}
 
 test("stopping and missing server task data produce no game writes", async () => {
   const f = fixture();
