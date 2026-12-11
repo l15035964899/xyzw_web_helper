@@ -125,6 +125,8 @@ test("weird tower quick actions are consolidated and capped at 400 climbs", () =
 test("batch daily displays the server weekly state and gates tower actions separately", () => {
   assert.match(batchDaily, /当前活动周：\{\{ weeklyActivityState\?\.weekLabel/);
   assert.match(batchDaily, /loadWeeklyActivityState/);
+  assert.match(batchDaily, /isScheduledTaskAllowedInWeeklyWindow/);
+  assert.match(batchDaily, /hasEnabledScheduledTasks/);
   assert.doesNotMatch(batchDaily, /requestWeeklyActivityRefresh/);
   assert.doesNotMatch(batchDaily, /上一期怪异塔：/);
   assert.doesNotMatch(batchDaily, /怪异塔收尾截止/);

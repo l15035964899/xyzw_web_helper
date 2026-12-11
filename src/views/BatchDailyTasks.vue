@@ -67,7 +67,12 @@
                   （{{ shortestCountdownTask.countdown.formatted }}）
                 </strong>
               </span>
-              <span v-else class="schedule-empty">暂无定时任务</span>
+              <span
+                v-else-if="!hasEnabledScheduledTasks"
+                class="schedule-empty"
+              >
+                暂无定时任务
+              </span>
             </div>
             <div class="weekly-activity-status">
               当前活动周：{{ weeklyActivityState?.weekLabel || "读取中" }}
@@ -3691,6 +3696,7 @@ import {
   MAX_WEIRD_TOWER_MAX_CLIMB,
 } from "@/utils/towerClimbLimit.js";
 import { getWarGuessActivityState } from "@/utils/warGuessSchedule";
+import { isScheduledTaskAllowedInWeeklyWindow } from "@/utils/weeklyScheduledTask";
 import {
   CLUB_MONTHLY_STORE_IDS,
   CLUB_STORE_DEFINITIONS,
@@ -5770,6 +5776,10 @@ const updateCountdowns = () => {
 };
 
 // 计算最短倒计时任务
+const hasEnabledScheduledTasks = computed(() =>
+  scheduledTasks.value.some((task) => task.enabled),
+);
+
 const shortestCountdownTask = computed(() => {
   if (scheduledTasks.value.length === 0) return null;
 
@@ -5779,6 +5789,8 @@ const shortestCountdownTask = computed(() => {
   // 遍历所有任务，找到倒计时最短的任务
   scheduledTasks.value.forEach((task) => {
     if (!task.enabled) return;
+    if (!isScheduledTaskAllowedInWeeklyWindow(task, weeklyActivityState.value))
+      return;
 
     const countdown = taskCountdowns.value[task.id];
     if (countdown && countdown.remainingTime < shortestTime) {

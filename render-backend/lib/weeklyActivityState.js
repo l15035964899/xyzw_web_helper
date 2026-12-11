@@ -28,6 +28,13 @@ function safeError(error) {
   return String(error?.message || error || "未知错误").slice(0, 500);
 }
 
+function weeklyGateLogSignature(taskId, skipped) {
+  const reasons = skipped
+    .map(({ key, reason }) => `${String(key)}=${String(reason)}`)
+    .sort();
+  return `${String(taskId)}:${reasons.join("|")}`;
+}
+
 function activityIdsFromResponse(response) {
   return [
     ...new Set(
@@ -132,26 +139,42 @@ export function splitWeeklyTaskKeys(taskKeys, state) {
 }
 
 function mergePreviousVerification(calculated, previous) {
+  let merged = calculated;
   if (
     !samePeriod(calculated.gameVerification, previous?.gameVerification) ||
     !previous?.gameVerification?.verifiedAt
   ) {
-    return calculated;
+    if (
+      previous?.weeklyGateLogs?.periodKey ===
+      calculated.gameVerification.periodKey
+    ) {
+      merged = {
+        ...merged,
+        weeklyGateLogs: previous.weeklyGateLogs,
+      };
+    }
+    return merged;
   }
   const previousStatus = previous.gameVerification.status;
-  if (
+  if (!(
     (calculated.activityPhase === "active" &&
       previousStatus === "not_applicable") ||
     (calculated.activityPhase !== "active" &&
       ["matched", "mismatch"].includes(previousStatus))
-  ) {
-    return calculated;
+  )) {
+    merged = {
+      ...calculated,
+      gameVerification: { ...previous.gameVerification },
+      source: previous.source || calculated.source,
+    };
   }
-  return {
-    ...calculated,
-    gameVerification: { ...previous.gameVerification },
-    source: previous.source || calculated.source,
-  };
+  if (
+    previous?.weeklyGateLogs?.periodKey ===
+    calculated.gameVerification.periodKey
+  ) {
+    merged = { ...merged, weeklyGateLogs: previous.weeklyGateLogs };
+  }
+  return merged;
 }
 
 export class WeeklyActivityStateStore {
@@ -222,5 +245,29 @@ export class WeeklyActivityStateStore {
     };
     await this.dataStore?.saveWeeklyActivityState?.(unavailable);
     return unavailable;
+  }
+
+  async claimWeeklyGateSkipLog(taskId, skipped = []) {
+    if (!Array.isArray(skipped) || skipped.length === 0) return false;
+    const state = await this.snapshot({ persist: false });
+    const periodKey = state.gameVerification?.periodKey;
+    if (!periodKey) return true;
+    const signature = weeklyGateLogSignature(taskId, skipped);
+    const existing =
+      state.weeklyGateLogs?.periodKey === periodKey &&
+      Array.isArray(state.weeklyGateLogs.claimed)
+        ? state.weeklyGateLogs.claimed
+        : [];
+    if (existing.includes(signature)) return false;
+    const claimed = [...existing, signature].slice(-64);
+    await this.dataStore?.saveWeeklyActivityState?.({
+      ...state,
+      weeklyGateLogs: {
+        periodKey,
+        claimed,
+        updatedAt: new Date().toISOString(),
+      },
+    });
+    return true;
   }
 }

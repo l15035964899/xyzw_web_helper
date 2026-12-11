@@ -22,10 +22,8 @@ test("server pre-gates weird-tower tasks before account locks and connections", 
   );
   assert.ok(gate > 0);
   assert.ok(lock > gate);
-  assert.match(
-    server,
-    /当前周常窗口不允许执行所选怪异塔任务，已在获取账号锁和连接前跳过/,
-  );
+  assert.match(server, /claimWeeklyGateSkipLog/);
+  assert.match(server, /已在获取账号锁和连接前跳过/);
 });
 
 test("server verifies game activities before weird-tower writes", () => {
@@ -43,6 +41,13 @@ test("weekly state APIs and Friday refresh crons are registered", () => {
   assert.match(server, /"5 0 \* \* 5"/);
   assert.match(server, /"5 12 \* \* 5"/);
   assert.match(server, /weeklyActivityStateStore\.initialize\(\)/);
+});
+
+test("blocked pure tower tasks skip start logs and weekly gate logs are deduplicated", () => {
+  assert.match(server, /isPureWeirdTowerTask/);
+  assert.match(server, /claimWeeklyGateSkipLog/);
+  assert.match(server, /shouldLogWeeklyGateSkip/);
+  assert.match(server, /已在获取账号锁和连接前跳过/);
 });
 
 test("tower execution loops stop at their Shanghai window deadlines", () => {

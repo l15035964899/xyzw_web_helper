@@ -156,3 +156,75 @@ test("Friday aftercare verification does not leak into the noon activity phase",
   assert.equal(activeState.weekKey, "recruit");
   assert.equal(activeState.gameVerification.status, "pending");
 });
+
+test("weekly gate skip logs are claimed once per task and reason set per period", async () => {
+  let config = null;
+  let state = null;
+  const dataStore = {
+    getWeeklyActivityConfig: async () => config,
+    saveWeeklyActivityConfig: async (value) => {
+      config = value;
+      return value;
+    },
+    getWeeklyActivityState: async () => state,
+    saveWeeklyActivityState: async (value) => {
+      state = value;
+      return value;
+    },
+  };
+  let nowValue = at("2026-12-11T16:40:00");
+  const store = new WeeklyActivityStateStore({
+    dataStore,
+    now: () => nowValue,
+  });
+  await store.initialize();
+  const climbSkip = [
+    {
+      key: "climbWeirdTower",
+      reason: "当前不是江湖黑市周，跳过怪异塔爬塔",
+    },
+  ];
+  const maintainSkip = [
+    {
+      key: "batchUseAndMergeItems",
+      reason: "当前不是江湖黑市周，跳过怪异塔领取、使用和合成",
+    },
+  ];
+
+  assert.equal(
+    await store.claimWeeklyGateSkipLog("climb-task", climbSkip),
+    true,
+  );
+  assert.equal(
+    await store.claimWeeklyGateSkipLog("climb-task", climbSkip),
+    false,
+  );
+  assert.equal(
+    await store.claimWeeklyGateSkipLog("maintain-task", maintainSkip),
+    true,
+  );
+  assert.equal(
+    await store.claimWeeklyGateSkipLog("climb-task", [
+      {
+        key: "climbWeirdTower",
+        reason: "怪异塔爬塔窗口已关闭，跳过爬塔",
+      },
+    ]),
+    true,
+  );
+
+  const restarted = new WeeklyActivityStateStore({
+    dataStore,
+    now: () => nowValue,
+  });
+  assert.equal(
+    await restarted.claimWeeklyGateSkipLog("climb-task", climbSkip),
+    false,
+  );
+
+  nowValue = at("2026-12-18T12:10:00");
+  assert.equal(
+    await restarted.claimWeeklyGateSkipLog("climb-task", climbSkip),
+    true,
+  );
+});
