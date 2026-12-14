@@ -100,6 +100,14 @@ export function normalizeNightmareLotterySettings(input = {}) {
   return normalizeOptions(input);
 }
 
+export function isNightmareLotteryRateLimit(error) {
+  const message = String(error?.message || error || "");
+  return (
+    [400312, 400340].includes(Number(error?.code)) ||
+    /400312|400340|操作过快|操作太快/.test(message)
+  );
+}
+
 async function readState(send, roleId) {
   const response = await send(
     NIGHTMARE_LOTTERY_COMMANDS.getRoleInfo,
@@ -120,7 +128,7 @@ export async function runNightmareLottery(
     roleId,
     expectedRoleId = null,
     maxDraws = 100,
-    delayMs = 500,
+    delayMs = 1_200,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log = () => {},
   } = {},
@@ -142,6 +150,7 @@ export async function runNightmareLottery(
   let bonusChances = 0;
   let draws = 0;
   let warning = null;
+  let retryable = false;
 
   log(
     `十殿寻宝初始状态：本周铃铛 ${state.claimedLevelCount}/${state.maxLevel}，剩余寻宝 ${state.drawsLeft} 次，5 次进度 ${state.fiveDrawProgress}/5`,
@@ -195,30 +204,34 @@ export async function runNightmareLottery(
       } catch (error) {
         const recovered = await readState(send, roleId).catch(() => null);
         if (
-          !recovered ||
-          recovered.state.fiveDrawProgress >= state.fiveDrawProgress
+          recovered &&
+          recovered.state.fiveDrawProgress < state.fiveDrawProgress
         ) {
+          state = recovered.state;
+          bonusChances += 1;
+          log("5 次寻宝奖励结果曾不确定，复查确认已领取", "warning");
+        } else if (isNightmareLotteryRateLimit(error)) {
+          retryable = true;
+          warning = "领取 5 次寻宝奖励遇到服务器限流，等待其他账号完成后再试";
+          log(warning, "warning");
+          break;
+        } else {
           warning = `领取 5 次寻宝奖励失败，已停止且未重发：${error.message}`;
           log(warning, "warning");
           break;
         }
-        state = recovered.state;
-        bonusChances += 1;
-        log("5 次寻宝奖励结果曾不确定，复查确认已领取", "warning");
       }
     }
 
     if (state.drawsLeft <= 0) break;
     const before = state;
     try {
-      const response = await send(
-        NIGHTMARE_LOTTERY_COMMANDS.draw,
-        {},
-        12_000,
-      );
+      const response = await send(NIGHTMARE_LOTTERY_COMMANDS.draw, {}, 12_000);
       state = mergeNightmareLotteryState(state, response);
       draws += Math.max(1, before.drawsLeft - state.drawsLeft);
-      const drawRewards = Array.isArray(response?.reward) ? response.reward : [];
+      const drawRewards = Array.isArray(response?.reward)
+        ? response.reward
+        : [];
       rewards.push(...drawRewards);
       log(
         `十殿寻宝第 ${draws} 次：${rewardText(drawRewards) || "奖励待刷新"}，剩余 ${state.drawsLeft} 次`,
@@ -235,6 +248,11 @@ export async function runNightmareLottery(
         draws += Math.max(1, before.drawsLeft - state.drawsLeft);
         warning = "十殿寻宝结果曾不确定，复查确认本次已消耗，未重发";
         log(warning, "warning");
+      } else if (isNightmareLotteryRateLimit(error)) {
+        retryable = true;
+        warning = "十殿寻宝遇到服务器限流，等待其他账号完成后再试";
+        log(warning, "warning");
+        break;
       } else {
         warning = `十殿寻宝失败，已停止且未重发：${error.message}`;
         log(warning, "warning");
@@ -254,10 +272,96 @@ export async function runNightmareLottery(
     success: !warning,
     status: warning ? "warning" : "success",
     warning,
+    retryable,
     claimedLevels,
     bonusChances,
     draws,
     rewards,
     state,
   };
+}
+
+function mergeLotteryAccountAttempt(previous, next) {
+  return {
+    ...previous,
+    ...next,
+    tokenId: next.tokenId ?? previous?.tokenId,
+    name: next.name ?? previous?.name,
+    claimedLevels: Math.max(
+      Number(previous?.claimedLevels) || 0,
+      Number(next.claimedLevels) || 0,
+    ),
+    bonusChances:
+      (Number(previous?.bonusChances) || 0) + (Number(next.bonusChances) || 0),
+    draws: (Number(previous?.draws) || 0) + (Number(next.draws) || 0),
+    rewards: [...(previous?.rewards || []), ...(next.rewards || [])],
+    attempts: (Number(previous?.attempts) || 0) + 1,
+    state: next.state ?? previous?.state ?? null,
+  };
+}
+
+/**
+ * Run lottery accounts sequentially, then retry only rate-limited accounts
+ * after the rest of the batch has finished.
+ * @param {object} options Batch and runner hooks.
+ * @param {Array<object>} options.accounts Account records.
+ * @param {Function} options.runAccount One-account lottery executor.
+ * @param {Function} [options.sleep] Retry delay function.
+ * @param {number} [options.retryDelayMs] Delay before each retry round.
+ * @param {number} [options.maxRounds] Initial pass plus retry rounds.
+ * @param {Function} [options.onRetry] Hook before a delayed retry round.
+ * @returns {Promise<Array<object>>} Aggregated results in input account order.
+ */
+export async function runNightmareLotteryAccounts({
+  accounts,
+  runAccount,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  retryDelayMs = 15_000,
+  maxRounds = 3,
+  onRetry = () => {},
+} = {}) {
+  const orderedAccounts = Array.isArray(accounts) ? accounts : [];
+  const rounds = Math.max(1, Math.trunc(Number(maxRounds) || 3));
+  const delayMs = Math.max(0, Number(retryDelayMs) || 0);
+  const results = new Map();
+  let pending = orderedAccounts;
+
+  for (let round = 0; round < rounds && pending.length > 0; round += 1) {
+    if (round > 0) {
+      await onRetry({ accounts: pending, round, delayMs });
+      if (delayMs > 0) await sleep(delayMs);
+    }
+    const nextPending = [];
+    for (const account of pending) {
+      let next;
+      try {
+        next = {
+          tokenId: String(account.id),
+          name: account.name || String(account.id),
+          ...(await runAccount(account)),
+        };
+      } catch (error) {
+        next = {
+          tokenId: String(account.id),
+          name: account.name || String(account.id),
+          success: false,
+          status: "error",
+          warning: error.message,
+          retryable:
+            Boolean(error.retryable) || isNightmareLotteryRateLimit(error),
+        };
+      }
+      const merged = mergeLotteryAccountAttempt(
+        results.get(String(account.id)),
+        next,
+      );
+      results.set(String(account.id), merged);
+      if (merged.retryable && round < rounds - 1) nextPending.push(account);
+    }
+    pending = nextPending;
+  }
+
+  return orderedAccounts
+    .map((account) => results.get(String(account.id)))
+    .filter(Boolean);
 }

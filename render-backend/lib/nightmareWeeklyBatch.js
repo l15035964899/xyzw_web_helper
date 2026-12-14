@@ -84,6 +84,7 @@ export function normalizeNightmareWeeklyBatchState(
     teams: teamStatusMap(teams, saved.teams),
     lotteryStatus: saved.lotteryStatus || "pending",
     lotteryCompletedAt: saved.lotteryCompletedAt || null,
+    lotteryErrors: Boolean(saved.lotteryErrors),
     starChallengeStatus: saved.starChallengeStatus || "pending",
     starChallengeStartedAt: saved.starChallengeStartedAt || null,
     starChallengeCompletedAt: saved.starChallengeCompletedAt || null,

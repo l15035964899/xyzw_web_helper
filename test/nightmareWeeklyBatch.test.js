@@ -90,3 +90,21 @@ test("a new week resets team completion and lottery state", () => {
     Object.values(next.teams).every((team) => team.status === "pending"),
   );
 });
+
+test("same-week lottery errors survive reload so the next trigger can retry", () => {
+  const previous = {
+    ...normalizeNightmareWeeklyBatchState(null, {
+      teams,
+      now: new Date("2026-12-14T00:00:00.000Z"),
+    }),
+    lotteryCompletedAt: "2026-12-14T00:10:25.000Z",
+    lotteryStatus: "completed-with-errors",
+    lotteryErrors: true,
+  };
+  const restored = normalizeNightmareWeeklyBatchState(previous, {
+    teams,
+    now: new Date("2026-12-14T09:00:00.000Z"),
+  });
+  assert.equal(restored.lotteryCompletedAt, previous.lotteryCompletedAt);
+  assert.equal(restored.lotteryErrors, true);
+});

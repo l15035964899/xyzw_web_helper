@@ -41,6 +41,7 @@ import { createNativeTaskDefinitions } from "./lib/nativeBatchTasks.js";
 import {
   normalizeNightmareLotterySettings,
   runNightmareLottery,
+  runNightmareLotteryAccounts,
 } from "./lib/nightmareLottery.js";
 import {
   getArenaFormationMap,
@@ -1073,70 +1074,74 @@ async function runNightmareLotteryAfterChallenge({
       source,
     },
   );
-  const accounts = [];
-  let hadErrors = false;
-  for (const token of tokens) {
-    let client = null;
-    try {
-      const connected = await connectTokenClientWithBinRepair(token, {
-        onRepair: async (repairedToken, initialError) => {
-          await addTaskRunLog(
-            `${token.name}: 寻宝连接失败，已使用服务器 BIN 重新登录（${initialError.message}）`,
-            {
-              type: "warning",
-              taskType: "nightmareAutoLottery",
-              token: repairedToken,
-              runId,
-              source,
-            },
-          );
-        },
-      });
-      client = connected.client;
-      const expectedRoleId = expectedRoleIdFromToken(connected.token);
-      const result = await runNightmareLottery(
-        (cmd, params, timeout) => client.sendWithPromise(cmd, params, timeout),
-        {
-          roleId: Number(expectedRoleId || connected.token.roleId) || 0,
-          expectedRoleId,
-          maxDraws: settings.maxDraws,
-          log: (message, type = "info") => {
-            void addTaskRunLog(`${connected.token.name}: ${message}`, {
-              type,
-              taskType: "nightmareAutoLottery",
-              token: connected.token,
-              runId,
-              source,
-            });
+  const accounts = await runNightmareLotteryAccounts({
+    accounts: tokens,
+    runAccount: async (token) => {
+      let client = null;
+      try {
+        const connected = await connectTokenClientWithBinRepair(token, {
+          onRepair: async (repairedToken, initialError) => {
+            await addTaskRunLog(
+              `${token.name}: 寻宝连接失败，已使用服务器 BIN 重新登录（${initialError.message}）`,
+              {
+                type: "warning",
+                taskType: "nightmareAutoLottery",
+                token: repairedToken,
+                runId,
+                source,
+              },
+            );
           },
+        });
+        client = connected.client;
+        const expectedRoleId = expectedRoleIdFromToken(connected.token);
+        return await runNightmareLottery(
+          (cmd, params, timeout) =>
+            client.sendWithPromise(cmd, params, timeout),
+          {
+            roleId: Number(expectedRoleId || connected.token.roleId) || 0,
+            expectedRoleId,
+            maxDraws: settings.maxDraws,
+            log: (message, type = "info") => {
+              void addTaskRunLog(`${connected.token.name}: ${message}`, {
+                type,
+                taskType: "nightmareAutoLottery",
+                token: connected.token,
+                runId,
+                source,
+              });
+            },
+          },
+        );
+      } catch (error) {
+        await addTaskRunLog(
+          `${token.name}: 十殿自动寻宝失败：${error.message}`,
+          {
+            type: "error",
+            taskType: "nightmareAutoLottery",
+            token,
+            runId,
+            source,
+          },
+        );
+        throw error;
+      } finally {
+        client?.disconnect();
+      }
+    },
+    onRetry: async ({ accounts: retryAccounts, round, delayMs }) => {
+      await addTaskRunLog(
+        `十殿寻宝本轮结束，${retryAccounts.length} 个账号因服务器限流待重试；${Math.ceil(delayMs / 1000)} 秒后执行第 ${round} 轮补跑：${retryAccounts.map((token) => token.name).join("、")}`,
+        {
+          type: "warning",
+          taskType: "nightmareAutoLotteryRetry",
+          runId,
+          source,
         },
       );
-      accounts.push({
-        tokenId: connected.token.id,
-        name: connected.token.name,
-        ...result,
-      });
-      if (!result.success) hadErrors = true;
-    } catch (error) {
-      hadErrors = true;
-      accounts.push({
-        tokenId: token.id,
-        name: token.name,
-        success: false,
-        status: "error",
-        warning: error.message,
-      });
-      await addTaskRunLog(`${token.name}: 十殿自动寻宝失败：${error.message}`, {
-        type: "error",
-        taskType: "nightmareAutoLottery",
-        token,
-        runId,
-        source,
-      });
-    } finally {
-      client?.disconnect();
-    }
-  }
+    },
+  });
+  const hadErrors = accounts.some((account) => !account.success);
   return { skipped: false, hadErrors, accounts };
 }
 
@@ -1345,7 +1350,7 @@ async function maybeRunNightmareWeeklyLottery({
     );
     return { skipped: true, pending, batch };
   }
-  if (batch.lotteryCompletedAt) {
+  if (batch.lotteryCompletedAt && !batch.lotteryErrors) {
     await addTaskRunLog(
       "本周全部十殿队伍已完成，自动寻宝此前已执行，跳过重复任务",
       {
@@ -1356,6 +1361,17 @@ async function maybeRunNightmareWeeklyLottery({
       },
     );
     return { skipped: true, alreadyCompleted: true, batch };
+  }
+  if (batch.lotteryCompletedAt && batch.lotteryErrors) {
+    await addTaskRunLog(
+      "本周十殿寻宝上次仍有失败账号，继续读取账号状态并补跑剩余免费次数",
+      {
+        type: "warning",
+        taskType: "nightmareAutoLottery",
+        runId,
+        source,
+      },
+    );
   }
   batch = await saveNightmareWeeklyBatch({
     ...batch,
