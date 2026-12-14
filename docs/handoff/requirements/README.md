@@ -1,8 +1,8 @@
 # 需求设计文档索引
 
-> 同步日期：2026-12-11 CST
-> 当前部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:d33ae33-weekly-ui-20261211-r1`
-> 当前测试基线：Web/服务端 514 项、桌面端 18 项
+> 同步日期：2026-12-14 CST
+> 当前部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:feff073-apex-single-button-20261214-r1`
+> 当前测试基线：Web/服务端 525 项、桌面端 18 项
 
 本目录保存各功能的独立设计和维护说明。新增需求时优先新建文档，并从
 [整体交接方案](../OVERALL_HANDOFF.md) 和本索引链接过去。
@@ -11,7 +11,7 @@
 | --- | --- |
 | [auto-nightmare.md](auto-nightmare.md) | 自动十殿、队长独占、建房恢复、周批次寻宝、跨周、符咒和阵容恢复 |
 | [nightmare-star-challenge.md](nightmare-star-challenge.md) | 十殿星级挑战、每层单次、星章领取、星级罗盘自动抽奖，以及三队完成后的自动接入 |
-| [nightmare-auto-lottery.md](nightmare-auto-lottery.md) | 十殿铃铛领取、免费寻宝、每 5 次奖励和结果重查 |
+| [nightmare-auto-lottery.md](nightmare-auto-lottery.md) | 十殿铃铛领取、免费寻宝、每 5 次奖励、结果重查和限流补跑 |
 | [weekly-gifts-and-logs.md](weekly-gifts-and-logs.md) | 十殿礼包、周常免费礼包、错误码和日志时间 |
 | [weekly-activity-scheduler.md](weekly-activity-scheduler.md) | 三周轮换状态、活动间歇、怪异塔用户自定义调度与执行门禁 |
 | [war-guess-reward-claim.md](war-guess-reward-claim.md) | 月赛助威状态、上期奖励领取和定时任务 |
