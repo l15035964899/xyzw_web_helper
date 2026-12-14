@@ -42,7 +42,7 @@ import {
   apexSeasonConf,
   apexStageNames,
   apexSupportLevels,
-} from "./apexStageMap";
+} from "./apexStageMap.js";
 
 export { apexConstantConf };
 

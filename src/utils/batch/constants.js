@@ -71,6 +71,7 @@ export const availableTasks = [
   { label: "批量赠送功法残卷", value: "batchLegacyGiftSendEnhanced" },
   { label: "一键怪异塔领取+使用+合成", value: "batchUseAndMergeItems" },
   { label: "一键领取蟠桃园任务", value: "batchClaimPeachTasks" },
+  { label: "逐鹿盐山竞猜", value: "batchApexGuess" },
   { label: "一键扫荡灯神", value: "batchGenieSweep" },
   { label: "一键购买梦境商品", value: "batchBuyDreamItems" },
   { label: "一键玄武赐福", value: "batchXuanwuBlessing" },

@@ -106,6 +106,16 @@ test("monthly war guess follows the Apex final-day schedule", () => {
   );
 });
 
+test("Apex guessing keeps one action button and the scheduled task option", () => {
+  assert.match(batchDaily, /@click="batchApexGuess\(\)"/);
+  assert.doesNotMatch(batchDaily, /openApexGuessSchedule|逐鹿盐山定时任务/);
+  assert.equal(
+    (batchDaily.match(/>\s*逐鹿盐山竞猜\s*<\/n-button>/g) || []).length,
+    1,
+  );
+  assert.match(batchDaily, /"batchApexGuess"/);
+});
+
 test("monthly top-up UI marks month-end tasks and browser arena failures", () => {
   assert.match(batchDaily, /v-if="isMonthEndTopUpTask\(task\)"/);
   assert.match(batchDaily, /仅月末/);

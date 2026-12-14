@@ -240,3 +240,16 @@ test("NAS star challenge protocol registers info, battle, claim and draw respons
   assert.match(source, /nmext_drawturntableresp: "nmext_drawturntable"/);
   assert.match(source, /presetteam_typegetinforesp: "presetteam_typegetinfo"/);
 });
+
+test("NAS Apex guess protocol registers role, match and guess responses", async () => {
+  const source = await readFile(
+    new URL("../render-backend/lib/gameClient.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /apex_getroleinfo: \{\}/);
+  assert.match(source, /apex_getguesslist: \{ scheduleId: 0, idx: 0 \}/);
+  assert.match(source, /apex_guess: \{ teamId: "" \}/);
+  assert.match(source, /apex_getroleinforesp: "apex_getroleinfo"/);
+  assert.match(source, /apex_getguesslistresp: "apex_getguesslist"/);
+  assert.match(source, /apex_guessresp: "apex_guess"/);
+});

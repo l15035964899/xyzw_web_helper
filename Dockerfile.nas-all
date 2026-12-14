@@ -28,6 +28,9 @@ COPY render-backend/package.json render-backend/package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY render-backend/ ./
+COPY src/utils/apexRateLimit.js /src/utils/apexRateLimit.js
+COPY src/utils/apexRules.js /src/utils/apexRules.js
+COPY src/utils/apexStageMap.js /src/utils/apexStageMap.js
 COPY src/utils/weeklyActivity.js /src/utils/weeklyActivity.js
 COPY src/utils/warGuessRewards.js /src/utils/warGuessRewards.js
 COPY --from=frontend /src/dist ./public

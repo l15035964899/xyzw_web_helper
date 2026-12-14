@@ -120,6 +120,7 @@ const TASK_TYPE_LABELS = {
   nightmareCharmPurchase: "抢十殿符咒",
   nightmareAutoLottery: "十殿领取铃铛并自动寻宝",
   nightmareStarChallenge: "十殿星级挑战",
+  batchApexGuess: "逐鹿盐山竞猜",
   nmext_getinfo: "读取星级挑战状态",
   nmext_startboss: "星级挑战",
   nmext_claimstarreward: "领取星级星章",

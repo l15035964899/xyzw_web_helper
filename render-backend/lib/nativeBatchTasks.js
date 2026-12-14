@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { claimWarGuessRewards } from "../../src/utils/warGuessRewards.js";
+import { runApexGuessForClient } from "./apexGuessRunner.js";
 import {
   CLUB_MONTHLY_STORE_TARGETS,
   purchaseClubStoreItems,
@@ -2468,6 +2469,11 @@ export const NATIVE_TASK_CATALOG = {
     group: "daily",
     description: "领取上期月赛助威达到名次后尚未领取的助威奖励",
   },
+  batchApexGuess: {
+    name: "逐鹿盐山竞猜",
+    group: "dungeon",
+    description: "按真实淘汰赛窗口自动选择助威最高的队伍竞猜",
+  },
   batchApplyLegion: {
     name: "批量申请俱乐部",
     group: "daily",
@@ -2724,6 +2730,15 @@ export async function runNativeBatchTask(key, client, context) {
       return [await runCampTaskClaims(client, token, task)];
     case "warGuessClaimRewards":
       return runWarGuessClaimRewards(client);
+    case "batchApexGuess": {
+      const result = await runApexGuessForClient(
+        (cmd, params, timeout) => client.sendWithPromise(cmd, params, timeout),
+        {
+          log: context.log,
+        },
+      );
+      return [result];
+    }
     case "batchApplyLegion":
       return [await runApplyLegion(client, token, task)];
     case "batcharenafight":
