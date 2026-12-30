@@ -168,6 +168,7 @@ const PearlMap = {
   1033015: { name: "仁心" },
   1033016: { name: "游龙" },
   1033017: { name: "回元" },
+  1033018: { name: "安澜" },
 };
 
 const FishMap = {
@@ -244,6 +245,7 @@ const FishMap = {
   1119: { name: "公琴心" },
   1120: { name: "母琴心" },
   1121: { name: "回响" },
+  1122: { name: "惊雷" },
 };
 
 export { color, FishMap, PearlMap };
