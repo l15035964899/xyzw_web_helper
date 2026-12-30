@@ -1,8 +1,8 @@
 # 需求设计文档索引
 
-> 同步日期：2026-12-14 CST
-> 当前部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:feff073-apex-single-button-20261214-r1`
-> 当前测试基线：Web/服务端 525 项、桌面端 18 项
+> 同步日期：2026-12-30 CST
+> 当前部署镜像：`ghcr.io/l15035964899/xyzw-nas-all:3a845dd-lineup-align-20261230-r11`
+> 当前测试基线：Web/服务端 607 项、桌面端 18 项
 
 本目录保存各功能的独立设计和维护说明。新增需求时优先新建文档，并从
 [整体交接方案](../OVERALL_HANDOFF.md) 和本索引链接过去。
@@ -26,6 +26,7 @@
 | [club-monthly-stores.md](club-monthly-stores.md) | 俱乐部全量商品目录、按账号配置、月度/周度任务和补差购买 |
 | [server-deployment.md](server-deployment.md) | 从服务器迁移到通用服务器的可行性、步骤和回滚 |
 | [server-branding.md](server-branding.md) | 服务器部署后用户可见的服务器文案统一 |
+| [lineup-full-alignment.md](lineup-full-alignment.md) | 目标预设驱动的培养包全局匹配、整套互换、完整配置对齐与恢复 |
 | [future-roadmap.md](future-roadmap.md) | 仅记录尚未完成和待真实验收的事项 |
 
 维护原则：
