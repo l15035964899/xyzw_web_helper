@@ -262,14 +262,6 @@ const LEGACY_TASK_DEFINITIONS = {
       { cmd: "legion_signin", params: {} },
     ],
   },
-  bossTower: {
-    name: "咸王宝库",
-    commands: [
-      { cmd: "bosstower_getinfo", params: {} },
-      { cmd: "bosstower_startboss", params: {} },
-      { cmd: "bosstower_startbox", params: {} },
-    ],
-  },
   mergeBox: {
     name: "合并魔盒",
     commands: [
