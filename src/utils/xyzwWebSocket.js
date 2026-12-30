@@ -1198,6 +1198,7 @@ export class XyzwWebSocketClient {
       fight_startpvpresp: "fight_startpvp",
       activity_getresp: "activity_get",
       collection_goodslistresp: "collection_goodslist",
+      store_goodslistresp: "store_goodslist",
       collection_claimfreerewardresp: "collection_claimfreereward",
       legion_getarearankresp: "legion_getarearank",
       legionwar_getgoldmonthwarrankresp: "legionwar_getgoldmonthwarrank",
