@@ -993,39 +993,6 @@ async function runRedeemCodes(client, token, task) {
   };
 }
 
-async function runDungeonFloor(client, token, task, highFloors) {
-  const { send } = createRunner(client, token, task);
-  const info = await send("bosstower_getinfo", {}, 8000);
-  const towerId = Number(info?.bossTower?.towerId || 0);
-  const inRange = highFloors
-    ? towerId >= 4 && towerId <= 5
-    : towerId >= 1 && towerId <= 3;
-  if (!inRange) {
-    return {
-      cmd: highFloors ? "batchbaoku45" : "batchbaoku13",
-      success: true,
-      message: `当前宝库层数 ${towerId || "未知"}，无需执行该分层任务`,
-    };
-  }
-  for (let index = 0; index < 2; index += 1) {
-    await send("bosstower_startboss", {}, 10000);
-    await sleep(500);
-  }
-  if (!highFloors) {
-    for (let index = 0; index < 9; index += 1) {
-      await send("bosstower_startbox", {}, 8000);
-      await sleep(500);
-    }
-  }
-  return {
-    cmd: highFloors ? "batchbaoku45" : "batchbaoku13",
-    success: true,
-    message: highFloors
-      ? `宝库第 ${towerId} 层已执行 2 次挑战`
-      : `宝库前 3 层已执行挑战和开箱`,
-  };
-}
-
 async function runDream(client, token, task) {
   const { send } = createRunner(client, token, task);
   const day = new Date().getDay();
@@ -2298,7 +2265,6 @@ async function runLegacyGift(client, token, task) {
 export const NATIVE_TASK_GROUPS = [
   { key: "daily", label: "日常" },
   { key: "dungeon", label: "副本" },
-  { key: "baoku", label: "宝库" },
   { key: "weirdTower", label: "怪异塔" },
   { key: "resource", label: "资源" },
   { key: "legacy", label: "功法" },
@@ -2448,8 +2414,6 @@ export const NATIVE_TASK_CATALOG = {
       },
     ],
   },
-  batchbaoku13: { name: "一键宝库前3层", group: "baoku" },
-  batchbaoku45: { name: "一键宝库4,5层", group: "baoku" },
   batchmengjing: { name: "一键梦境", group: "dungeon" },
   batchclubsign: { name: "一键俱乐部签到", group: "daily" },
   batchCampChallenge: {
@@ -2636,6 +2600,18 @@ export const NATIVE_TASK_CATALOG = {
 // Keep old scheduled tasks executable while removing these duplicate choices
 // from every task picker.
 const HIDDEN_NATIVE_TASK_CATALOG = {
+  batchbaoku13: {
+    name: "一键宝库前3层（已下线）",
+    group: "dungeon",
+    hiddenFromPicker: true,
+    retired: true,
+  },
+  batchbaoku45: {
+    name: "一键宝库4,5层（已下线）",
+    group: "dungeon",
+    hiddenFromPicker: true,
+    retired: true,
+  },
   batchClaimFreeEnergy: {
     name: "一键领取怪异塔免费道具",
     group: "weirdTower",
@@ -2655,6 +2631,17 @@ const HIDDEN_NATIVE_TASK_CATALOG = {
 
 export async function runNativeBatchTask(key, client, context) {
   const { token, task } = context;
+  if (key === "batchbaoku13" || key === "batchbaoku45") {
+    return [
+      {
+        cmd: key,
+        success: true,
+        status: "info",
+        skipped: true,
+        message: "咸王宝库玩法已下线，历史任务不执行",
+      },
+    ];
+  }
   if (context.weeklyActivityState) {
     const weeklyGate = getWeirdTowerTaskGate(key, context.weeklyActivityState);
     if (weeklyGate.gated && !weeklyGate.allowed) {
@@ -2706,10 +2693,6 @@ export async function runNativeBatchTask(key, client, context) {
       return [await runRecruit(client, token, task)];
     case "batchRedeemCodes":
       return [await runRedeemCodes(client, token, task)];
-    case "batchbaoku13":
-      return [await runDungeonFloor(client, token, task, false)];
-    case "batchbaoku45":
-      return [await runDungeonFloor(client, token, task, true)];
     case "batchmengjing":
       return [await runDream(client, token, task)];
     case "batchclubsign":

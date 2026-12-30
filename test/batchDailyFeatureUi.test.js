@@ -51,14 +51,18 @@ test("scheduled charm task exposes independent layer and quantity controls", () 
   );
 });
 
-test("nightmare sequence is scheduled-only and cannot run from the task list", () => {
+test("nightmare scheduled task can manually rerun the complete automatic sequence", () => {
   assert.match(batchDaily, /50 23 \* \* 0/);
-  assert.match(
-    batchDaily,
-    /:disabled="\s*task\.selectedTasks\.includes\('nightmareChallenge'\)\s*"/,
-  );
-  assert.match(batchDaily, /自动十殿请到十殿配置页单队开始挑战/);
+  assert.doesNotMatch(batchDaily, /自动十殿请到十殿配置页单队开始挑战/);
+  assert.match(batchDaily, /异常停止后可点击任务的“执行”立即重跑完整自动序列/);
   assert.match(batchDaily, /按十殿配置页顺序执行所有启用队伍/);
+});
+
+test("execution log progress is tied to active in-page batch accounts", () => {
+  assert.match(batchDaily, /calculateBatchProgress/);
+  assert.match(batchDaily, /v-if="batchProgress !== null"/);
+  assert.match(batchDaily, /本页账号进度/);
+  assert.doesNotMatch(batchDaily, /currentProgress/);
 });
 test("scheduled task list exposes the latest execution log after delete", () => {
   assert.match(
@@ -95,14 +99,18 @@ test("both task log views use the all, info, warn and error selector", () => {
   assert.match(batchDaily, /v-for="log in filteredTaskRunLogs"/);
 });
 
-test("monthly war guess follows the Apex final-day schedule", () => {
-  assert.match(batchDaily, /apexScheduleMap/);
-  assert.match(batchDaily, /getWarGuessActivityState/);
-  assert.match(batchDaily, /warGuessNowMs\.value = now/);
-  assert.match(batchDaily, /!isWarGuessActivityOpen/);
+test("monthly war guess leaves its activity window to the game server", () => {
   assert.doesNotMatch(
     batchDaily,
-    /getFourthSundayOfMonth|第四个周日|00:00-19:55/,
+    /isWarGuessActivityOpen|warGuessActivityTip|getWarGuessActivityState|warGuessSchedule/,
+  );
+  assert.match(
+    batchDaily,
+    /@click="openWarGuessModal"\s+:disabled="isRunning \|\| selectedTokens\.length === 0"/,
+  );
+  assert.match(
+    batchDaily,
+    /@click="handleWarGuessCheer"\s+:disabled="!selectedWarGuessLegionId \|\| isRunning"/,
   );
 });
 
@@ -155,7 +163,6 @@ test("batch daily displays the server weekly state and gates tower actions separ
 test("monthly cheering modal exposes reward claiming and scheduled task choice", () => {
   assert.match(batchDaily, /@click="handleWarGuessClaimRewards"/);
   assert.match(batchDaily, /领取月赛奖励/);
-  assert.match(batchDaily, /仍可领取上期助威奖励/);
   assert.match(batchConstants, /月赛助威领奖/);
   assert.match(batchConstants, /warGuessClaimRewards/);
 });

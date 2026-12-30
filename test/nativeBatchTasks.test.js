@@ -306,8 +306,10 @@ test("server task picker exposes only active native choices while keeping remove
     new Set(availableTasks.map(({ value }) => value)),
   );
   const definitions = createNativeTaskDefinitions();
-  assert.equal(Object.keys(definitions).length, availableTasks.length + 3);
+  assert.equal(Object.keys(definitions).length, availableTasks.length + 5);
   for (const hiddenKey of [
+    "batchbaoku13",
+    "batchbaoku45",
     "batchClaimFreeEnergy",
     "batchUseItems",
     "batchMergeItems",
@@ -315,6 +317,10 @@ test("server task picker exposes only active native choices while keeping remove
     assert.equal(Object.hasOwn(NATIVE_TASK_CATALOG, hiddenKey), false);
     assert.equal(definitions[hiddenKey].hiddenFromPicker, true);
     assert.equal(typeof definitions[hiddenKey].run, "function");
+  }
+  for (const retiredKey of ["batchbaoku13", "batchbaoku45"]) {
+    assert.equal(definitions[retiredKey].retired, true);
+    assert.equal(definitions[retiredKey].hiddenFromPicker, true);
   }
   assert.ok(
     Object.values(definitions).every(
@@ -327,6 +333,24 @@ test("server task picker exposes only active native choices while keeping remove
   const dreamOption = NATIVE_TASK_CATALOG.batchBuyDreamItems.options[0];
   assert.equal(dreamOption.type, "dream-items");
   assert.ok(Array.isArray(dreamOption.default));
+});
+
+test("retired Baoku tasks are safe no-ops and never touch the game client", async () => {
+  for (const key of ["batchbaoku13", "batchbaoku45"]) {
+    let sends = 0;
+    const results = await runNativeBatchTask(
+      key,
+      {
+        async sendWithPromise() {
+          sends++;
+        },
+      },
+      { token: token(), task: {} },
+    );
+    assert.equal(sends, 0);
+    assert.equal(results[0].skipped, true);
+    assert.match(results[0].message, /咸王宝库玩法已下线/);
+  }
 });
 
 test("weird tower scheduled task defaults to and caps at 400 climbs", () => {

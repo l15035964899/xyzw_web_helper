@@ -2388,7 +2388,27 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
     }
     taskDefinitions.push({ key, taskDef });
   }
+  const retiredTasks = taskDefinitions.filter(
+    ({ taskDef }) => taskDef.retired === true,
+  );
+  if (retiredTasks.length > 0) {
+    await addTaskRunLog(
+      `已跳过往期下线任务：${retiredTasks.map(({ taskDef }) => taskDef.name).join("、")}`,
+      { type: "warning", taskType: "retiredTasks", runId, source },
+    );
+    taskDefinitions = taskDefinitions.filter(
+      ({ taskDef }) => taskDef.retired !== true,
+    );
+  }
   if (taskDefinitions.length === 0) {
+    if (retiredTasks.length > 0) {
+      return {
+        hadErrors: false,
+        failedTokenIds: [],
+        deferredTokenIds: [],
+        skippedReason: "retired_tasks",
+      };
+    }
     await addTaskRunLog("没有有效的命令可执行", {
       type: "error",
       runId,

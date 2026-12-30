@@ -517,29 +517,25 @@
                 </n-button>
               </n-space>
             </n-tab-pane>
-            <n-tab-pane name="baoku" tab="宝库">
+            <n-tab-pane name="nightmare" tab="十殿">
               <n-space>
                 <n-button
                   size="small"
-                  @click="batchbaoku13"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isbaokuActivityOpen
-                  "
+                  :loading="startingNightmareLottery"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  title="领取本周已通关铃铛，并抽完所有免费十殿寻宝次数"
+                  @click="startNightmareLotteryNow"
                 >
-                  一键宝库前3层
+                  十殿抽奖
                 </n-button>
                 <n-button
                   size="small"
-                  @click="batchbaoku45"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isbaokuActivityOpen
-                  "
+                  :loading="startingNightmareStarLottery"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  title="只清空已持有的铜/银/金星章，不发起星级挑战"
+                  @click="startNightmareStarLotteryNow"
                 >
-                  一键宝库4,5层
+                  星级挑战抽奖
                 </n-button>
               </n-space>
             </n-tab-pane>
@@ -718,11 +714,6 @@
                   size="small"
                   @click="openWarGuessModal"
                   :disabled="isRunning || selectedTokens.length === 0"
-                  :title="
-                    isWarGuessActivityOpen
-                      ? ''
-                      : `${warGuessActivityTip}；仍可领取上期助威奖励`
-                  "
                 >
                   月赛助威
                 </n-button>
@@ -781,12 +772,19 @@
               </div>
             </div>
           </template>
-          <n-progress
-            type="line"
-            :percentage="currentProgress"
-            indicator-placement="inside"
-            processing
-          />
+          <div
+            v-if="batchProgress !== null"
+            class="batch-progress-row"
+            title="仅显示本页批量任务已处理账号的完成比例"
+          >
+            <span>本页账号进度</span>
+            <n-progress
+              type="line"
+              :percentage="batchProgress"
+              indicator-placement="inside"
+              processing
+            />
+          </div>
           <div class="log-container" ref="logContainer">
             <div
               v-for="(log, logIndex) in filteredLogs"
@@ -1907,14 +1905,6 @@
                     type="info"
                     secondary
                     :loading="executingTaskIds.includes(task.id)"
-                    :disabled="
-                      task.selectedTasks.includes('nightmareChallenge')
-                    "
-                    :title="
-                      task.selectedTasks.includes('nightmareChallenge')
-                        ? '自动十殿请到十殿配置页单队开始挑战'
-                        : ''
-                    "
                     @click="manualExecuteTask(task)"
                   >
                     执行
@@ -2530,7 +2520,7 @@
             <n-alert type="info" :bordered="false">
               按十殿配置页顺序执行所有启用队伍，关闭的队伍自动跳过。跨周队伍在周日
               23:50
-              自动启动；定时任务列表不允许手动执行十殿，单队立即执行请使用十殿配置页。
+              自动启动；异常停止后可点击任务的“执行”立即重跑完整自动序列，并延续未完成状态。
             </n-alert>
             <div style="font-size: 12px; color: #86909c">
               当前启用队伍：{{
@@ -3078,11 +3068,7 @@
             <n-button
               type="primary"
               @click="handleWarGuessCheer"
-              :disabled="
-                !selectedWarGuessLegionId ||
-                isRunning ||
-                !isWarGuessActivityOpen
-              "
+              :disabled="!selectedWarGuessLegionId || isRunning"
             >
               助威
             </n-button>
@@ -3618,12 +3604,15 @@ import {
   saveServerSchedule,
   setServerScheduleEnabled,
 } from "@/api/batchSchedules";
-import { startNightmareStarChallenge } from "@/api/nightmare";
+import {
+  startNightmareLottery,
+  startNightmareStarChallenge,
+  startNightmareStarLottery,
+} from "@/api/nightmare";
 import NightmareConfigModal from "@/components/Nightmare/NightmareConfigModal.vue";
 import useIndexedDB from "@/hooks/useIndexedDB";
 import { $emit } from "@/stores/events/index.ts";
 import { gameTokens, tokenGroups, useTokenStore } from "@/stores/tokenStore";
-import { apexScheduleMap } from "@/utils/apexStageMap";
 // Import batch task modules
 import {
   addTaskSaveLog,
@@ -3660,6 +3649,7 @@ import {
   defaultBlackMarketPurchaseList,
   normalizeBlackMarketPurchaseList,
 } from "@/utils/batch/blackMarketConfig";
+import { calculateBatchProgress } from "@/utils/batchProgress";
 import {
   clearBrowserLogContext,
   flushBrowserLogs,
@@ -3670,7 +3660,6 @@ import {
 } from "@/utils/browserLogPersistence";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
 import { goldItemsConfig, merchantConfig } from "@/utils/dreamConstants";
-import { isSameGameValue } from "@/utils/gameValue.js";
 import { selectLastTaskRunLogs } from "@/utils/lastTaskRunLogs";
 import { LOG_TYPE_FILTER_OPTIONS, matchesLogType } from "@/utils/logTypeFilter";
 import { ensureManualLease, releaseManualLease } from "@/utils/manualLease";
@@ -3695,7 +3684,6 @@ import {
   DEFAULT_WEIRD_TOWER_MAX_CLIMB,
   MAX_WEIRD_TOWER_MAX_CLIMB,
 } from "@/utils/towerClimbLimit.js";
-import { getWarGuessActivityState } from "@/utils/warGuessSchedule";
 import { isScheduledTaskAllowedInWeeklyWindow } from "@/utils/weeklyScheduledTask";
 import {
   CLUB_MONTHLY_STORE_IDS,
@@ -3797,10 +3785,6 @@ const ismengjingActivityOpen = computed(() => {
   const day = new Date().getDay();
   return day === 0 || day === 1 || day === 3 || day === 4;
 });
-const isbaokuActivityOpen = computed(() => {
-  const day = new Date().getDay();
-  return !isSameGameValue(day, 1) && !isSameGameValue(day, 2);
-});
 const isarenaActivityOpen = computed(() => {
   const hour = Number(
     new Intl.DateTimeFormat("en-US", {
@@ -3820,13 +3804,6 @@ const isWeirdTowerActivityOpen = computed(
 const isWeirdTowerMaintenanceOpen = computed(
   () => weeklyActivityState.value?.canMaintainWeirdTower === true,
 );
-
-const warGuessNowMs = ref(Date.now());
-const warGuessActivity = computed(() =>
-  getWarGuessActivityState(new Date(warGuessNowMs.value), apexScheduleMap),
-);
-const isWarGuessActivityOpen = computed(() => warGuessActivity.value.isOpen);
-const warGuessActivityTip = computed(() => warGuessActivity.value.tip);
 
 const selectedTokens = ref([]);
 const showArenaClearModal = ref(false);
@@ -3932,8 +3909,7 @@ const openWarGuessModal = () => {
   selectedWarGuessLegionId.value = null;
   warGuessList.value = [];
 
-  // Rank data is only available while the current cheering window is open.
-  if (selectedTokens.value.length > 0 && isWarGuessActivityOpen.value) {
+  if (selectedTokens.value.length > 0) {
     fetchWarGuessRank();
   }
 };
@@ -4187,6 +4163,8 @@ const helperModalTitle = computed(() => {
 const showBatchSettingsModal = ref(false);
 const showNightmareConfig = ref(false);
 const startingNightmareStarChallenge = ref(false);
+const startingNightmareLottery = ref(false);
+const startingNightmareStarLottery = ref(false);
 
 const defaultDreamPurchaseList = [];
 for (const merchantId in goldItemsConfig) {
@@ -4221,7 +4199,7 @@ const batchSettings = reactive({
   commandDelay: 500, // 命令间延迟
   taskDelay: 500, // 任务间延迟
   actionDelay: 300, // 一般操作延迟（开箱、钓鱼、招募等）
-  battleDelay: 500, // 战斗延迟（宝库、竞技场等）
+  battleDelay: 500, // 战斗延迟（竞技场等）
   refreshDelay: 1000, // 刷新延迟
   longDelay: 3000, // 长延迟（功法赠送等）
   // 其他配置
@@ -4359,6 +4337,44 @@ const startNightmareStarChallengeNow = async () => {
     startingNightmareStarChallenge.value = false;
   }
 };
+
+const startNightmareDrawNow = async (kind) => {
+  const isStarDraw = kind === "star";
+  const pendingRef = isStarDraw
+    ? startingNightmareStarLottery
+    : startingNightmareLottery;
+  const actionLabel = isStarDraw ? "星级挑战抽奖" : "十殿抽奖";
+  if (pendingRef.value) return;
+  if (selectedTokens.value.length === 0) {
+    message.warning(`请先选择要执行${actionLabel}的账号`);
+    return;
+  }
+  const scheduleTokenIds = mapLocalTokenIdsToScheduleIds(
+    selectedTokens.value,
+    tokens.value,
+    nasTokenIdMap.value,
+  );
+  if (scheduleTokenIds.length === 0) {
+    message.warning("选中账号尚未映射到服务器账号，请先同步账号");
+    return;
+  }
+  pendingRef.value = true;
+  try {
+    const result = isStarDraw
+      ? await startNightmareStarLottery(scheduleTokenIds)
+      : await startNightmareLottery(scheduleTokenIds);
+    message.success(
+      `${actionLabel}已启动，将处理 ${result.accountCount || 0} 个账号，请查看服务器任务日志`,
+    );
+  } catch (error) {
+    message.error(`启动${actionLabel}失败：${error.message}`);
+  } finally {
+    pendingRef.value = false;
+  }
+};
+
+const startNightmareLotteryNow = () => startNightmareDrawNow("lottery");
+const startNightmareStarLotteryNow = () => startNightmareDrawNow("star");
 
 const handleNightmareSettingsSaved = (nightmare) => {
   batchSettings.nightmare = cloneNightmareSettings(nightmare);
@@ -4797,7 +4813,6 @@ const taskGroupDefinitions = [
       "batchApexGuess",
     ],
   },
-  { name: "baoku", label: "宝库", tasks: ["batchbaoku13", "batchbaoku45"] },
   {
     name: "weirdTower",
     label: "怪异塔",
@@ -4954,10 +4969,6 @@ const executingTaskIds = ref([]);
 // Manual execute task
 const manualExecuteTask = async (task) => {
   if (executingTaskIds.value.includes(task.id)) return;
-  if (task.selectedTasks.includes("nightmareChallenge")) {
-    message.warning("自动十殿请到十殿配置页单队开始挑战");
-    return;
-  }
 
   executingTaskIds.value.push(task.id);
   try {
@@ -5744,7 +5755,6 @@ const nextExecutionTimes = ref({});
 // Update countdowns for all tasks
 const updateCountdowns = () => {
   const now = Date.now();
-  warGuessNowMs.value = now;
 
   scheduledTasks.value.forEach((task) => {
     if (!task.enabled) {
@@ -6863,7 +6873,13 @@ const saveTaskTemplate = () => {
 };
 
 const currentRunningTokenId = ref(null);
-const currentProgress = ref(0);
+const batchProgress = computed(() =>
+  calculateBatchProgress(
+    selectedTokens.value,
+    tokenStatus.value,
+    isRunning.value,
+  ),
+);
 const logs = ref([]);
 const serverLogs = ref([]);
 const serverLogsLoading = ref(false);
@@ -7484,8 +7500,7 @@ const {
 } = tasksItem;
 
 const tasksDungeon = createTasksDungeon(createTaskDeps());
-const { batchbaoku13, batchbaoku45, batchmengjing, batchBuyDreamItems } =
-  tasksDungeon;
+const { batchmengjing, batchBuyDreamItems } = tasksDungeon;
 
 const tasksArena = createTasksArena(createTaskDeps());
 const {
@@ -7928,6 +7943,25 @@ const stopBatch = () => {
   overflow: hidden;
 }
 
+.batch-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+
+  > span {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  :deep(.n-progress) {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
 .log-container {
   flex: 1;
   overflow-y: auto;
@@ -8332,12 +8366,14 @@ const stopBatch = () => {
 @media (max-width: 768px) {
   .batch-daily-tasks {
     padding: 12px;
-    height: 100vh;
-    overflow-y: auto;
-    overflow-x: hidden;
+    height: auto;
+    min-width: 0;
+    overflow: visible;
   }
 
   .main-layout {
+    width: 100%;
+    min-width: 0;
     height: auto;
     overflow: visible;
     flex-direction: column;
@@ -8358,41 +8394,89 @@ const stopBatch = () => {
 
   .page-header {
     gap: 12px;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
   }
 
   .page-header-main {
     flex-direction: column;
     align-items: stretch;
+    flex-wrap: wrap;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
   }
 
   .page-title {
+    flex: 0 0 auto;
     font-size: 22px;
+    white-space: nowrap;
   }
 
   .primary-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
   .primary-actions :deep(.n-button) {
     width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 34px;
+    padding-block: 6px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .schedule-toolbar {
     gap: 10px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
   }
 
   .schedule-summary {
     align-items: flex-start;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .schedule-next strong {
+    white-space: normal;
+  }
+
+  .weekly-activity-status {
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .schedule-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     gap: 8px;
+  }
+
+  .schedule-actions :deep(.n-button) {
+    min-width: 0;
+    height: auto;
+    min-height: 34px;
+    padding-block: 6px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .log-title-row {
