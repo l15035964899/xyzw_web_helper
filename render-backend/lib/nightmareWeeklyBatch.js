@@ -49,6 +49,28 @@ function teamStatusMap(teams, saved = {}) {
   );
 }
 
+function lotteryAccountMap(saved = {}) {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+  return Object.fromEntries(
+    Object.entries(saved)
+      .filter(
+        ([tokenId, entry]) => tokenId && entry && typeof entry === "object",
+      )
+      .map(([tokenId, entry]) => [
+        String(tokenId),
+        {
+          tokenId: String(tokenId),
+          status: entry.status || (entry.success ? "completed" : "failed"),
+          success: entry.success === true,
+          attempts: Math.max(1, Number(entry.attempts) || 1),
+          draws: Math.max(0, Number(entry.draws) || 0),
+          warning: entry.warning || null,
+          updatedAt: entry.updatedAt || null,
+        },
+      ]),
+  );
+}
+
 export function normalizeNightmareWeeklyBatchState(
   saved,
   { teams, now = new Date() } = {},
@@ -69,6 +91,8 @@ export function normalizeNightmareWeeklyBatchState(
       teams: teamStatusMap(teams),
       lotteryStatus: "pending",
       lotteryCompletedAt: null,
+      lotteryAccounts: {},
+      lotteryCooldownUntil: null,
       starChallengeStatus: "pending",
       starChallengeStartedAt: null,
       starChallengeCompletedAt: null,
@@ -85,6 +109,8 @@ export function normalizeNightmareWeeklyBatchState(
     lotteryStatus: saved.lotteryStatus || "pending",
     lotteryCompletedAt: saved.lotteryCompletedAt || null,
     lotteryErrors: Boolean(saved.lotteryErrors),
+    lotteryAccounts: lotteryAccountMap(saved.lotteryAccounts),
+    lotteryCooldownUntil: saved.lotteryCooldownUntil || null,
     starChallengeStatus: saved.starChallengeStatus || "pending",
     starChallengeStartedAt: saved.starChallengeStartedAt || null,
     starChallengeCompletedAt: saved.starChallengeCompletedAt || null,
@@ -129,4 +155,54 @@ export function pendingNightmareWeeklyTeams(state) {
   return Object.values(state?.teams || {})
     .filter((team) => team.status !== "completed" || team.success !== true)
     .map((team) => team.name || team.id);
+}
+
+export function updateNightmareWeeklyBatchLotteryAccounts(
+  state,
+  results = [],
+  { now = new Date(), clearCooldown = false } = {},
+) {
+  const timestamp = new Date(now).toISOString();
+  const accounts = { ...(state?.lotteryAccounts || {}) };
+  let cooldownUntilMs = clearCooldown
+    ? 0
+    : Date.parse(state?.lotteryCooldownUntil || "") || 0;
+  for (const result of results) {
+    const tokenId = String(result?.tokenId || result?.id || "");
+    if (!tokenId) continue;
+    accounts[tokenId] = {
+      tokenId,
+      status: result.success
+        ? "completed"
+        : result.rateLimited
+          ? "rate-limited"
+          : "failed",
+      success: result.success === true,
+      attempts: Math.max(0, Number(result.attempts) || 0),
+      draws: Math.max(0, Number(result.draws) || 0),
+      warning: result.warning || null,
+      updatedAt: timestamp,
+    };
+    if (result.rateLimited) {
+      const limitedAt = Number(result.rateLimitedAt) || Date.parse(timestamp);
+      const retryAfterMs = Math.max(0, Number(result.retryAfterMs) || 0);
+      cooldownUntilMs = Math.max(cooldownUntilMs, limitedAt + retryAfterMs);
+    }
+  }
+  return {
+    ...state,
+    lotteryAccounts: accounts,
+    lotteryStatus:
+      state?.lotteryStatus === "pending" ? "in-progress" : state?.lotteryStatus,
+    lotteryCooldownUntil:
+      cooldownUntilMs > 0 ? new Date(cooldownUntilMs).toISOString() : null,
+    updatedAt: timestamp,
+  };
+}
+
+export function completedNightmareLotteryTokenIds(state) {
+  return Object.values(state?.lotteryAccounts || {})
+    .filter((entry) => entry?.success === true)
+    .map((entry) => String(entry.tokenId || ""))
+    .filter(Boolean);
 }

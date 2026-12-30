@@ -54,6 +54,49 @@ export function getNightmareSequenceGroups(state) {
   };
 }
 
+/**
+ * Choose the next runnable team that can inherit a released cross-week anchor.
+ * When another cross-week team is still pending or paused, no second anchor
+ * is chosen because overlapping members could otherwise enter two rooms.
+ */
+export function findNightmareCrossWeekReplacement(
+  state,
+  { canPromote = () => true } = {},
+) {
+  const groups = getNightmareSequenceGroups(state);
+  if (groups.crossWeek.length > 0) return null;
+  return groups.sequential.find((team) => canPromote(team)) || null;
+}
+
+/**
+ * Mutate a sequence snapshot so a sequential team becomes the active
+ * cross-week anchor. Both the runtime snapshot and progress tracker must carry
+ * the flag because pause/resume and restart recovery read different fields.
+ */
+export function promoteNightmareCrossWeekTeam(
+  state,
+  teamId,
+  { promotedFrom = null, at = new Date() } = {},
+) {
+  const key = String(teamId);
+  const snapshot = state?.teamSnapshots?.find(
+    (team) => String(team.id) === key,
+  );
+  if (!snapshot || snapshot.crossWeek) return null;
+  const tracker = state.teams?.[key];
+  if (!tracker || ["completed", "skipped"].includes(tracker.status)) {
+    return null;
+  }
+  snapshot.crossWeek = true;
+  snapshot.crossWeekPromoted = true;
+  snapshot.crossWeekPromotedFrom = promotedFrom ? String(promotedFrom) : null;
+  tracker.crossWeek = true;
+  tracker.crossWeekPromoted = true;
+  tracker.crossWeekPromotedFrom = promotedFrom ? String(promotedFrom) : null;
+  tracker.crossWeekPromotedAt = new Date(at).toISOString();
+  return snapshot;
+}
+
 export class NightmareSequenceStateStore {
   constructor({ taskId, state, saveState }) {
     this.taskId = String(taskId);

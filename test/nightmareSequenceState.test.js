@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createNightmareSequenceState,
+  findNightmareCrossWeekReplacement,
   getNightmareSequenceGroups,
   NightmareSequenceStateStore,
+  promoteNightmareCrossWeekTeam,
 } from "../render-backend/lib/nightmareSequenceState.js";
 import { buildNightmareSequencePlan } from "../render-backend/lib/nightmareSettings.js";
 
@@ -92,6 +94,63 @@ test("sequence state partitions parallel cross-week and sequential teams", () =>
   assert.equal(getNightmareSequenceGroups(state).crossWeek.length, 0);
   state.teams.b.status = "skipped";
   assert.equal(getNightmareSequenceGroups(state).sequential.length, 0);
+});
+
+test("a released cross-week anchor is inherited by the next pending team at runtime", async () => {
+  const state = createNightmareSequenceState({
+    taskId: "task-anchor",
+    teams: [
+      team("a", ["main", "a1"], true),
+      team("b", ["main", "b1"], false),
+      team("c", ["main", "c1"], false),
+    ],
+  });
+
+  assert.equal(findNightmareCrossWeekReplacement(state), null);
+  state.teams.a.status = "skipped";
+  state.teams.a.success = false;
+  assert.equal(
+    findNightmareCrossWeekReplacement(state, { canPromote: () => false }),
+    null,
+  );
+  assert.equal(findNightmareCrossWeekReplacement(state)?.id, "b");
+
+  const saved = [];
+  const store = new NightmareSequenceStateStore({
+    taskId: "task-anchor",
+    state,
+    saveState: async (next) => saved.push(next),
+  });
+  await store.update((next) => {
+    const promoted = promoteNightmareCrossWeekTeam(next, "b", {
+      promotedFrom: "a",
+      at: new Date("2026-12-27T15:55:00.000Z"),
+    });
+    assert.equal(promoted?.name, "b");
+  });
+
+  const restored = store.snapshot();
+  assert.deepEqual(
+    getNightmareSequenceGroups(restored).crossWeek.map(({ id }) => id),
+    ["b"],
+  );
+  assert.deepEqual(
+    getNightmareSequenceGroups(restored).sequential.map(({ id }) => id),
+    ["c"],
+  );
+  assert.equal(restored.teamSnapshots[1].crossWeek, true);
+  assert.equal(restored.teamSnapshots[1].crossWeekPromoted, true);
+  assert.equal(restored.teamSnapshots[1].crossWeekPromotedFrom, "a");
+  assert.equal(restored.teams.b.crossWeek, true);
+  assert.equal(restored.teams.b.crossWeekPromotedFrom, "a");
+  assert.equal(
+    restored.teams.b.crossWeekPromotedAt,
+    "2026-12-27T15:55:00.000Z",
+  );
+  assert.equal(saved.length, 1);
+
+  restored.teams.b.status = "skipped";
+  assert.equal(findNightmareCrossWeekReplacement(restored)?.id, "c");
 });
 
 test("sequence state updates are serialized and persisted", async () => {

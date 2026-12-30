@@ -1,3 +1,5 @@
+import { isNightmareRetryableError } from "./nightmareRunner.js";
+
 export const NIGHTMARE_LOTTERY_COMMANDS = Object.freeze({
   getRoleInfo: "nightmare_getroleinfo",
   claimWeekReward: "nightmare_claimweekreward",
@@ -9,6 +11,15 @@ export const DEFAULT_NIGHTMARE_LOTTERY_SETTINGS = Object.freeze({
   enabled: true,
   maxDraws: 100,
 });
+
+// 400340/400312 的恢复窗口实测可达 5～10 分钟。首次命中后至少冷却
+// 5 分钟，再按 10 分钟上限退避，避免 15 秒一次的重试继续延长限流。
+export const DEFAULT_NIGHTMARE_LOTTERY_RETRY_DELAYS_MS = Object.freeze([
+  5 * 60_000,
+  10 * 60_000,
+  10 * 60_000,
+]);
+export const DEFAULT_NIGHTMARE_LOTTERY_ACCOUNT_DELAY_MS = 15_000;
 
 function numberValue(value, fallback = 0) {
   const parsed = Number(value);
@@ -151,6 +162,7 @@ export async function runNightmareLottery(
   let draws = 0;
   let warning = null;
   let retryable = false;
+  let rateLimited = false;
 
   log(
     `十殿寻宝初始状态：本周铃铛 ${state.claimedLevelCount}/${state.maxLevel}，剩余寻宝 ${state.drawsLeft} 次，5 次进度 ${state.fiveDrawProgress}/5`,
@@ -212,6 +224,7 @@ export async function runNightmareLottery(
           log("5 次寻宝奖励结果曾不确定，复查确认已领取", "warning");
         } else if (isNightmareLotteryRateLimit(error)) {
           retryable = true;
+          rateLimited = true;
           warning = "领取 5 次寻宝奖励遇到服务器限流，等待其他账号完成后再试";
           log(warning, "warning");
           break;
@@ -250,6 +263,7 @@ export async function runNightmareLottery(
         log(warning, "warning");
       } else if (isNightmareLotteryRateLimit(error)) {
         retryable = true;
+        rateLimited = true;
         warning = "十殿寻宝遇到服务器限流，等待其他账号完成后再试";
         log(warning, "warning");
         break;
@@ -273,6 +287,7 @@ export async function runNightmareLottery(
     status: warning ? "warning" : "success",
     warning,
     retryable,
+    rateLimited,
     claimedLevels,
     bonusChances,
     draws,
@@ -301,38 +316,88 @@ function mergeLotteryAccountAttempt(previous, next) {
 }
 
 /**
- * Run lottery accounts sequentially, then retry only rate-limited accounts
- * after the rest of the batch has finished.
+ * Run lottery accounts sequentially. Transient failures keep their short
+ * retry cadence, while server rate limits use a much longer cooldown. The
+ * first rate limit can open a global circuit so a team-level pass stops
+ * probing instead of extending the server penalty.
  * @param {object} options Batch and runner hooks.
  * @param {Array<object>} options.accounts Account records.
  * @param {Function} options.runAccount One-account lottery executor.
  * @param {Function} [options.sleep] Retry delay function.
- * @param {number} [options.retryDelayMs] Delay before each retry round.
- * @param {number} [options.maxRounds] Initial pass plus retry rounds.
+ * @param {number} [options.retryDelayMs] Delay for non-rate-limit retries.
+ * @param {Array<number>} [options.rateLimitRetryDelaysMs] Cooldowns after each consecutive rate limit.
+ * @param {number} [options.maxRounds] Initial pass plus general retry rounds.
+ * @param {number} [options.accountDelayMs] Pacing between accounts in one round.
+ * @param {boolean} [options.stopOnRateLimit] Stop the current pass after the first rate limit.
+ * @param {number} [options.initialDelayMs] Cooldown read from persisted state.
+ * @param {Function} [options.now] Clock used for cooldown timestamps.
  * @param {Function} [options.onRetry] Hook before a delayed retry round.
- * @returns {Promise<Array<object>>} Aggregated results in input account order.
+ * @returns {Promise<Array<object>>} Aggregated results for attempted accounts.
  */
 export async function runNightmareLotteryAccounts({
   accounts,
   runAccount,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   retryDelayMs = 15_000,
-  maxRounds = 3,
+  rateLimitRetryDelaysMs = DEFAULT_NIGHTMARE_LOTTERY_RETRY_DELAYS_MS,
+  maxRounds = 11,
+  accountDelayMs = 0,
+  stopOnRateLimit = false,
+  initialDelayMs = 0,
+  now = () => Date.now(),
   onRetry = () => {},
 } = {}) {
   const orderedAccounts = Array.isArray(accounts) ? accounts : [];
-  const rounds = Math.max(1, Math.trunc(Number(maxRounds) || 3));
+  const rounds = Math.max(1, Math.trunc(Number(maxRounds) || 11));
   const delayMs = Math.max(0, Number(retryDelayMs) || 0);
+  const pacingMs = Math.max(0, Number(accountDelayMs) || 0);
+  const rateLimitDelays = (
+    Array.isArray(rateLimitRetryDelaysMs) && rateLimitRetryDelaysMs.length > 0
+      ? rateLimitRetryDelaysMs
+      : DEFAULT_NIGHTMARE_LOTTERY_RETRY_DELAYS_MS
+  ).map((value) => Math.max(0, Number(value) || 0));
+  const firstDelayMs = Math.max(0, Number(initialDelayMs) || 0);
   const results = new Map();
-  let pending = orderedAccounts;
+  let pending = orderedAccounts.map((account) => ({
+    account,
+    rateLimitFailures: 0,
+    lastRateLimited: false,
+  }));
+
+  if (firstDelayMs > 0) await sleep(firstDelayMs);
 
   for (let round = 0; round < rounds && pending.length > 0; round += 1) {
     if (round > 0) {
-      await onRetry({ accounts: pending, round, delayMs });
-      if (delayMs > 0) await sleep(delayMs);
+      const retryAccounts = pending.map((entry) => entry.account);
+      const waitMs = Math.max(
+        ...pending.map((entry) => {
+          if (!entry.lastRateLimited) return delayMs;
+          const index = Math.min(
+            Math.max(
+              0,
+              (entry.waitRateLimitFailures ?? entry.rateLimitFailures) - 1,
+            ),
+            rateLimitDelays.length - 1,
+          );
+          return rateLimitDelays[index];
+        }),
+      );
+      await onRetry({
+        accounts: retryAccounts,
+        round,
+        delayMs: waitMs,
+        rateLimitedCount: pending.filter((entry) => entry.lastRateLimited)
+          .length,
+      });
+      if (waitMs > 0) await sleep(waitMs);
     }
+
     const nextPending = [];
-    for (const account of pending) {
+    let circuitOpen = false;
+    for (let index = 0; index < pending.length; index += 1) {
+      if (circuitOpen) break;
+      const entry = pending[index];
+      const { account } = entry;
       let next;
       try {
         next = {
@@ -348,15 +413,56 @@ export async function runNightmareLotteryAccounts({
           status: "error",
           warning: error.message,
           retryable:
-            Boolean(error.retryable) || isNightmareLotteryRateLimit(error),
+            Boolean(error.retryable) ||
+            isNightmareLotteryRateLimit(error) ||
+            isNightmareRetryableError(error),
+          rateLimited: isNightmareLotteryRateLimit(error),
         };
       }
-      const merged = mergeLotteryAccountAttempt(
-        results.get(String(account.id)),
-        next,
+      const rateLimited =
+        Boolean(next.rateLimited) ||
+        (next.retryable === true && isNightmareLotteryRateLimit(next.warning));
+      const rateLimitFailures = rateLimited ? entry.rateLimitFailures + 1 : 0;
+      const retryIndex = Math.min(
+        Math.max(0, rateLimitFailures - 1),
+        rateLimitDelays.length - 1,
       );
+      const retryAfterMs = rateLimited ? rateLimitDelays[retryIndex] : null;
+      const merged = {
+        ...mergeLotteryAccountAttempt(results.get(String(account.id)), next),
+        retryable: Boolean(next.retryable),
+        rateLimited,
+        rateLimitedAt: rateLimited ? now() : null,
+        rateLimitFailures,
+        retryAfterMs,
+      };
       results.set(String(account.id), merged);
-      if (merged.retryable && round < rounds - 1) nextPending.push(account);
+
+      const canRetryRateLimit =
+        rateLimited && rateLimitFailures <= rateLimitDelays.length;
+      const canRetryGeneral =
+        !rateLimited && merged.retryable && round < rounds - 1;
+      if (canRetryRateLimit || canRetryGeneral) {
+        nextPending.push({
+          account,
+          rateLimitFailures,
+          lastRateLimited: rateLimited,
+        });
+      }
+      if (stopOnRateLimit && rateLimited) {
+        circuitOpen = true;
+        if (canRetryRateLimit && round < rounds - 1) {
+          for (const deferred of pending.slice(index + 1)) {
+            nextPending.push({
+              ...deferred,
+              lastRateLimited: true,
+              waitRateLimitFailures: rateLimitFailures,
+            });
+          }
+        }
+        break;
+      }
+      if (pacingMs > 0 && index < pending.length - 1) await sleep(pacingMs);
     }
     pending = nextPending;
   }

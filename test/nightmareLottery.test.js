@@ -217,6 +217,7 @@ test("failed lottery accounts retry only after every other account finishes", as
   const results = await runNightmareLotteryAccounts({
     accounts,
     retryDelayMs: 1_000,
+    rateLimitRetryDelaysMs: [1_000],
     maxRounds: 3,
     sleep: async (ms) => events.push(`sleep:${ms}`),
     onRetry: ({ accounts: retryAccounts, round }) =>
@@ -233,6 +234,7 @@ test("failed lottery accounts retry only after every other account finishes", as
           status: "warning",
           warning: "服务器限流",
           retryable: true,
+          rateLimited: true,
           claimedLevels: 8,
           bonusChances: 0,
           draws: 0,
@@ -270,6 +272,214 @@ test("failed lottery accounts retry only after every other account finishes", as
   );
   assert.equal(results[1].claimedLevels, 8);
   assert.equal(results[1].draws, 8);
+});
+
+test("transient lottery failures default to ten delayed retries", async () => {
+  let attempts = 0;
+  let retryRounds = 0;
+  const [result] = await runNightmareLotteryAccounts({
+    accounts: [{ id: "a", name: "账号A" }],
+    retryDelayMs: 0,
+    onRetry: () => {
+      retryRounds += 1;
+    },
+    runAccount: async () => {
+      attempts += 1;
+      if (attempts <= 10) throw new Error("连接已关闭");
+      return {
+        success: true,
+        status: "success",
+        claimedLevels: 8,
+        bonusChances: 2,
+        draws: 10,
+      };
+    },
+  });
+  assert.equal(attempts, 11);
+  assert.equal(retryRounds, 10);
+  assert.equal(result.success, true);
+  assert.equal(result.draws, 10);
+});
+
+test("rate-limited accounts cool down five minutes, then ten minutes, instead of probing every fifteen seconds", async () => {
+  let attempts = 0;
+  let clock = 1_000_000;
+  const sleeps = [];
+  const [result] = await runNightmareLotteryAccounts({
+    accounts: [{ id: "a", name: "账号A" }],
+    retryDelayMs: 0,
+    initialDelayMs: 0,
+    now: () => clock,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
+    runAccount: async () => {
+      attempts += 1;
+      if (attempts <= 3) {
+        return {
+          success: false,
+          status: "warning",
+          warning: "服务器限流",
+          retryable: true,
+          rateLimited: true,
+          draws: 0,
+        };
+      }
+      return {
+        success: true,
+        status: "success",
+        retryable: false,
+        rateLimited: false,
+        draws: 10,
+      };
+    },
+  });
+
+  assert.equal(attempts, 4);
+  assert.deepEqual(sleeps, [300_000, 600_000, 600_000]);
+  assert.equal(result.success, true);
+  assert.equal(result.attempts, 4);
+  assert.equal(result.rateLimited, false);
+  assert.equal(result.draws, 10);
+});
+
+test("a persistent rate limit stops after three long cooldowns instead of eleven rapid retries", async () => {
+  let attempts = 0;
+  let clock = 2_000_000;
+  const sleeps = [];
+  const [result] = await runNightmareLotteryAccounts({
+    accounts: [{ id: "a", name: "账号A" }],
+    retryDelayMs: 0,
+    now: () => clock,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
+    runAccount: async () => {
+      attempts += 1;
+      return {
+        success: false,
+        status: "warning",
+        retryable: true,
+        rateLimited: true,
+        draws: 0,
+      };
+    },
+  });
+
+  assert.equal(attempts, 4);
+  assert.deepEqual(sleeps, [300_000, 600_000, 600_000]);
+  assert.equal(result.success, false);
+  assert.equal(result.rateLimited, true);
+  assert.equal(result.rateLimitFailures, 4);
+  assert.equal(result.retryAfterMs, 600_000);
+  assert.equal(result.retryable, true);
+});
+
+test("the first rate limit opens the circuit and leaves later accounts untouched for a later batch", async () => {
+  const calls = [];
+  const results = await runNightmareLotteryAccounts({
+    accounts: [
+      { id: "a", name: "账号A" },
+      { id: "b", name: "账号B" },
+      { id: "c", name: "账号C" },
+    ],
+    maxRounds: 1,
+    stopOnRateLimit: true,
+    sleep: async () => {},
+    runAccount: async (account) => {
+      calls.push(account.id);
+      return {
+        success: false,
+        status: "warning",
+        retryable: true,
+        rateLimited: true,
+        draws: 0,
+      };
+    },
+  });
+
+  assert.deepEqual(calls, ["a"]);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].tokenId, "a");
+  assert.equal(results[0].retryAfterMs, 300_000);
+});
+
+test("after the cooldown the recovered account resumes first, then carried accounts continue", async () => {
+  const calls = [];
+  const sleeps = [];
+  let accountAAttempts = 0;
+  const results = await runNightmareLotteryAccounts({
+    accounts: [
+      { id: "a", name: "账号A" },
+      { id: "b", name: "账号B" },
+      { id: "c", name: "账号C" },
+    ],
+    retryDelayMs: 0,
+    rateLimitRetryDelaysMs: [300_000],
+    stopOnRateLimit: true,
+    sleep: async (ms) => sleeps.push(ms),
+    runAccount: async (account) => {
+      calls.push(account.id);
+      if (account.id === "a") {
+        accountAAttempts += 1;
+        if (accountAAttempts === 1) {
+          return {
+            success: false,
+            status: "warning",
+            retryable: true,
+            rateLimited: true,
+            draws: 0,
+          };
+        }
+      }
+      return {
+        success: true,
+        status: "success",
+        retryable: false,
+        rateLimited: false,
+        draws: 10,
+      };
+    },
+  });
+
+  assert.deepEqual(calls, ["a", "a", "b", "c"]);
+  assert.deepEqual(sleeps, [300_000]);
+  assert.deepEqual(
+    results.map((result) => [result.tokenId, result.success, result.attempts]),
+    [
+      ["a", true, 2],
+      ["b", true, 1],
+      ["c", true, 1],
+    ],
+  );
+});
+
+test("successful lottery accounts are paced to avoid another immediate burst", async () => {
+  const sleeps = [];
+  const results = await runNightmareLotteryAccounts({
+    accounts: [
+      { id: "a", name: "账号A" },
+      { id: "b", name: "账号B" },
+      { id: "c", name: "账号C" },
+    ],
+    accountDelayMs: 15_000,
+    sleep: async (ms) => sleeps.push(ms),
+    runAccount: async () => ({
+      success: true,
+      status: "success",
+      retryable: false,
+      rateLimited: false,
+      draws: 10,
+    }),
+  });
+
+  assert.deepEqual(sleeps, [15_000, 15_000]);
+  assert.equal(
+    results.every((result) => result.success),
+    true,
+  );
 });
 
 test("ten-hall lottery rejects a different live role", async () => {

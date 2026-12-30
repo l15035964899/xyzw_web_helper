@@ -91,6 +91,47 @@ test("batch daily dungeon tab starts star challenge for selected accounts", () =
   assert.match(server, /manualSelection/);
 });
 
+test("batch daily exposes a dedicated nightmare tab with ordinary and star lottery-only actions", () => {
+  const nightmareTab = batchView.match(
+    /<n-tab-pane name="nightmare" tab="十殿">([\s\S]*?)<\/n-tab-pane>/,
+  )?.[1];
+  assert.ok(nightmareTab);
+  assert.match(nightmareTab, /@click="startNightmareLotteryNow"/);
+  assert.match(nightmareTab, />\s*十殿抽奖\s*</);
+  assert.match(nightmareTab, /@click="startNightmareStarLotteryNow"/);
+  assert.match(nightmareTab, />\s*星级挑战抽奖\s*</);
+  assert.match(batchView, /startNightmareLottery\(scheduleTokenIds\)/);
+  assert.match(batchView, /startNightmareStarLottery\(scheduleTokenIds\)/);
+  assert.match(nightmareApi, /export function startNightmareLottery/);
+  assert.match(nightmareApi, /requestBatchServer\("\/api\/nightmare\/lottery"/);
+  assert.match(nightmareApi, /export function startNightmareStarLottery/);
+  assert.match(
+    nightmareApi,
+    /requestBatchServer\("\/api\/nightmare\/star-lottery"/,
+  );
+});
+
+test("manual lottery endpoints run only the requested draw flow", () => {
+  assert.match(server, /app\.post\("\/api\/nightmare\/lottery"/);
+  assert.match(server, /nightmareLotteryManualPending/);
+  assert.match(server, /nightmareLotteryManual: true/);
+  assert.match(server, /isNightmareLotteryManual/);
+  assert.match(server, /手动十殿抽奖开始/);
+  assert.match(
+    server,
+    /app\.post\("\/api\/nightmare\/star-lottery"[\s\S]*?drawOnly: true/,
+  );
+  assert.match(server, /nightmareStarDrawOnly: drawOnly/);
+  assert.match(
+    nativeTasks,
+    /const drawOnly = Boolean\(task\?\.options\?\.nightmareStarDrawOnly\)/,
+  );
+  assert.match(
+    nativeTasks,
+    /drawOnly[\s\S]*?challengeEnabled: false[\s\S]*?autoClaim: false[\s\S]*?autoDraw: true/,
+  );
+});
+
 test("automatic nightmare sequence runs weekly star challenge before free lottery", () => {
   assert.match(server, /starChallenge: settings\.starChallenge/);
   assert.match(

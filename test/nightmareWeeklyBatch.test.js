@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  completedNightmareLotteryTokenIds,
   getNightmareWeekKey,
   getNightmareWeeklyBatchTaskId,
   isNightmareWeeklyBatchComplete,
   normalizeNightmareWeeklyBatchState,
   pendingNightmareWeeklyTeams,
+  updateNightmareWeeklyBatchLotteryAccounts,
   updateNightmareWeeklyBatchTeam,
 } from "../render-backend/lib/nightmareWeeklyBatch.js";
 
@@ -107,4 +109,57 @@ test("same-week lottery errors survive reload so the next trigger can retry", ()
   });
   assert.equal(restored.lotteryCompletedAt, previous.lotteryCompletedAt);
   assert.equal(restored.lotteryErrors, true);
+});
+
+test("per-team lottery completion and cooldown survive reload without repeating successful accounts", () => {
+  const now = new Date("2026-12-27T16:01:00.000Z");
+  let state = normalizeNightmareWeeklyBatchState(null, { teams, now });
+  state = updateNightmareWeeklyBatchLotteryAccounts(
+    state,
+    [
+      {
+        tokenId: "a",
+        success: true,
+        attempts: 1,
+        draws: 10,
+        rateLimited: false,
+      },
+      {
+        tokenId: "b",
+        success: false,
+        attempts: 1,
+        draws: 0,
+        warning: "服务器限流",
+        rateLimited: true,
+        rateLimitedAt: now.getTime(),
+        retryAfterMs: 300_000,
+      },
+    ],
+    { now },
+  );
+
+  assert.deepEqual(completedNightmareLotteryTokenIds(state), ["a"]);
+  assert.equal(state.lotteryAccounts.a.success, true);
+  assert.equal(state.lotteryAccounts.b.status, "rate-limited");
+  assert.equal(state.lotteryCooldownUntil, "2026-12-27T16:06:00.000Z");
+
+  const restored = normalizeNightmareWeeklyBatchState(state, { teams, now });
+  assert.deepEqual(completedNightmareLotteryTokenIds(restored), ["a"]);
+  assert.equal(restored.lotteryCooldownUntil, "2026-12-27T16:06:00.000Z");
+
+  const cleared = updateNightmareWeeklyBatchLotteryAccounts(
+    restored,
+    [
+      {
+        tokenId: "b",
+        success: true,
+        attempts: 2,
+        draws: 8,
+        rateLimited: false,
+      },
+    ],
+    { now: new Date("2026-12-27T16:07:00.000Z"), clearCooldown: true },
+  );
+  assert.deepEqual(completedNightmareLotteryTokenIds(cleared), ["a", "b"]);
+  assert.equal(cleared.lotteryCooldownUntil, null);
 });

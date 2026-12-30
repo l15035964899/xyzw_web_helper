@@ -242,7 +242,7 @@
               </n-space>
               <n-alert type="info" :bordered="false">
                 跨周仅由周日 23:50
-                的自动序列使用；此处“开始挑战”会忽略跨周，立即完整执行当前队伍。
+                的自动序列使用；手动“立即执行自动序列”会运行“自动十殿”定时任务，按配置处理所有启用队伍和未完成状态。
               </n-alert>
             </n-space>
           </n-card>
@@ -257,10 +257,18 @@
             </n-button>
             <n-button
               type="warning"
+              :loading="startingSequence"
+              @click="startSequence"
+            >
+              立即执行自动序列
+            </n-button>
+            <n-button
+              type="info"
+              secondary
               :loading="startingTeamId === team.id"
               @click="startTeam(team)"
             >
-              开始挑战
+              手动执行当前队伍
             </n-button>
           </n-space>
         </n-space>
@@ -285,10 +293,6 @@
         />
         <span>次</span>
       </n-space>
-      <n-alert type="info" :bordered="false" style="margin-top: 10px">
-        自动领取本周已通关铃铛，只使用铃铛提供的免费寻宝次数；寻宝次数达到
-        5、10、15……时会自动领取额外机会，不会购买付费次数。
-      </n-alert>
     </n-card>
 
     <n-card size="small" title="十殿星级挑战" style="margin-top: 12px">
@@ -360,6 +364,7 @@ import {
   loadNightmareTeamStatus,
   prepareNightmareTeam,
   saveNightmareSettings,
+  startNightmareSequence,
   startNightmareTeam,
 } from "@/api/nightmare";
 import { formationOptions } from "@/utils/batch/constants";
@@ -384,6 +389,7 @@ const draft = ref(sanitizeNightmareSettings(props.settings));
 const activeTeamId = ref(draft.value.teams[0]?.id || "");
 const saving = ref(false);
 const preparingTeamId = ref("");
+const startingSequence = ref(false);
 const startingTeamId = ref("");
 const disbandingTeamId = ref("");
 const teamStatuses = ref({});
@@ -674,15 +680,30 @@ async function prepareTeam(team) {
   }
 }
 
+async function startSequence() {
+  if (!(await persist())) return;
+  startingSequence.value = true;
+  try {
+    await startNightmareSequence();
+    message.success("“自动十殿”完整序列已在服务器启动");
+  } catch (error) {
+    message.error(`启动自动十殿失败：${error.message}`);
+  } finally {
+    startingSequence.value = false;
+  }
+}
+
 async function startTeam(team) {
   if (!(await persist())) return;
   startingTeamId.value = team.id;
   try {
     await startNightmareTeam(team.id);
     await refreshTeamStatus(team.id, true);
-    message.success("自动十殿已在服务器启动，请查看任务日志");
+    message.success(
+      `已手动启动当前队伍“${team.name || team.id}”，请查看任务日志`,
+    );
   } catch (error) {
-    message.error(`启动自动十殿失败：${error.message}`);
+    message.error(`手动启动当前队伍失败：${error.message}`);
   } finally {
     startingTeamId.value = "";
   }

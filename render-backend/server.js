@@ -39,20 +39,27 @@ import {
 } from "./lib/monthEndSchedule.js";
 import { createNativeTaskDefinitions } from "./lib/nativeBatchTasks.js";
 import {
+  DEFAULT_NIGHTMARE_LOTTERY_ACCOUNT_DELAY_MS,
   normalizeNightmareLotterySettings,
   runNightmareLottery,
   runNightmareLotteryAccounts,
 } from "./lib/nightmareLottery.js";
 import {
   getArenaFormationMap,
+  getNightmareOperationRetryDelay,
+  isNightmareRetryableError,
+  NIGHTMARE_OPERATION_RETRY_LIMIT,
   NIGHTMARE_PREPARATION_ATTEMPTS,
   NightmareRunner,
+  shouldPauseForCrossWeek,
 } from "./lib/nightmareRunner.js";
 import { NightmareSequenceGate } from "./lib/nightmareSequenceGate.js";
 import {
   createNightmareSequenceState,
+  findNightmareCrossWeekReplacement,
   getNightmareSequenceGroups,
   NightmareSequenceStateStore,
+  promoteNightmareCrossWeekTeam,
 } from "./lib/nightmareSequenceState.js";
 import {
   getNightmareTeam,
@@ -68,10 +75,12 @@ import {
   runNightmareStarChallenge,
 } from "./lib/nightmareStarChallenge.js";
 import {
+  completedNightmareLotteryTokenIds,
   getNightmareWeeklyBatchTaskId,
   isNightmareWeeklyBatchComplete,
   normalizeNightmareWeeklyBatchState,
   pendingNightmareWeeklyTeams,
+  updateNightmareWeeklyBatchLotteryAccounts,
   updateNightmareWeeklyBatchTeam,
 } from "./lib/nightmareWeeklyBatch.js";
 import { PushSessionManager } from "./lib/pushSessionManager.js";
@@ -607,7 +616,7 @@ async function connectNightmareTeamForSequence(
   });
 }
 
-async function runNightmareSequenceTeam({
+async function runNightmareSequenceTeamOnce({
   task,
   team,
   stateStore,
@@ -783,6 +792,8 @@ async function runNightmareSequenceTeam({
         teamId,
         success: false,
         skipped: true,
+        retryable: false,
+        error: error.message,
         preparationAttempts:
           Number(error.preparationAttempts) || NIGHTMARE_PREPARATION_ATTEMPTS,
         cleanupUncertain,
@@ -806,7 +817,7 @@ async function runNightmareSequenceTeam({
         cleanupUncertainTokenIds: [],
       });
       await addTaskRunLog(
-        `十殿序列队伍“${team.name}”异常中止，但已确认没有残留队伍，继续后续队伍：${error.message}`,
+        `十殿序列队伍“${team.name}”本次尝试异常中止，但已确认没有残留队伍：${error.message}`,
         {
           type: "warning",
           taskType: "nightmareSequenceTeam",
@@ -818,6 +829,8 @@ async function runNightmareSequenceTeam({
         teamId,
         success: false,
         skipped: true,
+        retryable: isNightmareRetryableError(error),
+        error: error.message,
         cleanupUncertain: false,
       };
     }
@@ -841,7 +854,88 @@ async function runNightmareSequenceTeam({
   }
 }
 
-async function restoreNightmareSequenceFormations({
+async function runNightmareSequenceTeam(options) {
+  const { team, stateStore, addTaskRunLog, runId, source } = options;
+  let lastResult = null;
+  for (
+    let attempt = 1;
+    attempt <= NIGHTMARE_OPERATION_RETRY_LIMIT + 1;
+    attempt += 1
+  ) {
+    const result = await runNightmareSequenceTeamOnce(options);
+    if (result.success || !result.retryable) {
+      if (result.success && attempt > 1) {
+        await stateStore.updateTeam(team.id, {
+          retryAttempts: attempt - 1,
+          retryExhausted: false,
+        });
+        await addTaskRunLog(
+          `十殿序列队伍“${team.name}”在第 ${attempt - 1}/${NIGHTMARE_OPERATION_RETRY_LIMIT} 次自动重试后恢复成功`,
+          {
+            type: "success",
+            taskType: "nightmareSequenceRetry",
+            runId,
+            source,
+          },
+        );
+      }
+      return { ...result, retryAttempts: Math.max(0, attempt - 1) };
+    }
+    lastResult = result;
+    if (attempt > NIGHTMARE_OPERATION_RETRY_LIMIT) break;
+    const retryAttempt = attempt;
+    const delayMs = getNightmareOperationRetryDelay(retryAttempt);
+    await stateStore.updateTeam(team.id, {
+      status: "retrying",
+      success: false,
+      error: result.error || "临时故障",
+      challengeState: null,
+      retryAttempts: retryAttempt,
+      retryExhausted: false,
+    });
+    await addTaskRunLog(
+      `十殿序列队伍“${team.name}”临时故障，${Math.ceil(delayMs / 1000)} 秒后自动重试（${retryAttempt}/${NIGHTMARE_OPERATION_RETRY_LIMIT}）：${result.error || "未知错误"}`,
+      {
+        type: "warning",
+        taskType: "nightmareSequenceRetry",
+        runId,
+        source,
+      },
+    );
+    await sleep(delayMs);
+  }
+  await stateStore.updateTeam(team.id, {
+    status: "skipped",
+    success: false,
+    error: lastResult?.error || "自动重试已耗尽",
+    challengeState: null,
+    resumeAt: null,
+    cleanupUncertain: false,
+    cleanupUncertainTokenIds: [],
+    retryAttempts: NIGHTMARE_OPERATION_RETRY_LIMIT,
+    retryExhausted: true,
+  });
+  await addTaskRunLog(
+    `十殿序列队伍“${team.name}”连续 ${NIGHTMARE_OPERATION_RETRY_LIMIT} 次自动重试仍失败，停止本队并继续其余队伍：${lastResult?.error || "未知错误"}`,
+    {
+      type: "error",
+      taskType: "nightmareSequenceRetry",
+      runId,
+      source,
+    },
+  );
+  return {
+    ...(lastResult || {
+      teamId: String(team.id),
+      success: false,
+      skipped: true,
+    }),
+    retryAttempts: NIGHTMARE_OPERATION_RETRY_LIMIT,
+    retryExhausted: true,
+  };
+}
+
+async function restoreNightmareSequenceFormationsOnce({
   stateStore,
   addTaskRunLog,
   runId,
@@ -923,6 +1017,38 @@ async function restoreNightmareSequenceFormations({
   }
 }
 
+async function restoreNightmareSequenceFormations(options) {
+  const { addTaskRunLog, runId, source } = options;
+  for (
+    let attempt = 1;
+    attempt <= NIGHTMARE_OPERATION_RETRY_LIMIT + 1;
+    attempt += 1
+  ) {
+    try {
+      const result = await restoreNightmareSequenceFormationsOnce(options);
+      return { ...result, retryAttempts: Math.max(0, attempt - 1) };
+    } catch (error) {
+      if (
+        !isNightmareRetryableError(error) ||
+        attempt > NIGHTMARE_OPERATION_RETRY_LIMIT
+      )
+        throw error;
+      const delayMs = getNightmareOperationRetryDelay(attempt);
+      await addTaskRunLog(
+        `十殿阵容恢复临时失败，${Math.ceil(delayMs / 1000)} 秒后自动重试（${attempt}/${NIGHTMARE_OPERATION_RETRY_LIMIT}）：${error.message}`,
+        {
+          type: "warning",
+          taskType: "nightmareRestoreRetry",
+          runId,
+          source,
+        },
+      );
+      await sleep(delayMs);
+    }
+  }
+  throw new Error("十殿阵容恢复重试未产生结果");
+}
+
 async function runNightmareSequence({
   task,
   teams,
@@ -930,6 +1056,7 @@ async function runNightmareSequence({
   addTaskRunLog,
   runId,
   source,
+  onTeamCompleted = null,
 }) {
   const savedState = (await dataStore.getNightmareRunState?.(task.id)) || null;
   const stateStore = createNightmareSequenceStore(savedState, {
@@ -964,26 +1091,98 @@ async function runNightmareSequence({
       runId,
       source,
     });
+  const notifyTeamCompleted = async (team, result) => {
+    if (!result?.success || typeof onTeamCompleted !== "function") return;
+    try {
+      await onTeamCompleted(team, result);
+    } catch (error) {
+      await addTaskRunLog(
+        `十殿队伍“${team.name}”完成后的即时寻宝异常，后续统一补抽会继续处理：${error.message}`,
+        {
+          type: "warning",
+          taskType: "nightmareAutoLottery",
+          runId,
+          source,
+        },
+      );
+    }
+  };
 
-  const crossWeekTeams = getNightmareSequenceGroups(
-    stateStore.snapshot(),
-  ).crossWeek;
-  const crossWeekResults =
-    crossWeekTeams.length > 0
-      ? await Promise.allSettled(crossWeekTeams.map(runTeam))
-      : [];
-  const crossWeekFailure = crossWeekResults.find(
-    (result) => result.status === "rejected",
-  );
-  if (crossWeekFailure) {
-    throw crossWeekFailure.reason;
+  const promoteReleasedCrossWeekAnchor = async () => {
+    const snapshot = stateStore.snapshot();
+    const now = new Date();
+    const candidate = findNightmareCrossWeekReplacement(snapshot, {
+      canPromote: (team) =>
+        shouldPauseForCrossWeek(
+          { ...team, crossWeek: true, forceCrossWeek: false },
+          8,
+          now,
+        ),
+    });
+    if (!candidate) return null;
+    const previous = snapshot.teamSnapshots
+      .filter(
+        (team) =>
+          team.crossWeek &&
+          ["completed", "skipped"].includes(
+            snapshot.teams?.[String(team.id)]?.status,
+          ),
+      )
+      .at(-1);
+    let promoted = null;
+    await stateStore.update((state) => {
+      promoted = promoteNightmareCrossWeekTeam(state, candidate.id, {
+        promotedFrom: previous?.id || null,
+        at: now,
+      });
+    });
+    if (!promoted) return null;
+    await addTaskRunLog(
+      `跨周锚点顺延：队伍“${previous?.name || "前序跨周队伍"}”已${
+        snapshot.teams?.[String(previous?.id)]?.success ? "完成" : "跳过"
+      }，由队伍“${promoted.name}”接管跨周；本队在第 8 层将暂停至新一周零点`,
+      {
+        type: "warning",
+        taskType: "nightmareCrossWeek",
+        runId,
+        source,
+      },
+    );
+    return promoted;
+  };
+
+  while (true) {
+    let crossWeekTeams = getNightmareSequenceGroups(
+      stateStore.snapshot(),
+    ).crossWeek;
+    if (crossWeekTeams.length === 0) {
+      const promoted = await promoteReleasedCrossWeekAnchor();
+      if (!promoted) break;
+      crossWeekTeams = [promoted];
+    }
+    const crossWeekResults = await Promise.allSettled(
+      crossWeekTeams.map(runTeam),
+    );
+    for (let index = 0; index < crossWeekResults.length; index += 1) {
+      const result = crossWeekResults[index];
+      if (result.status === "fulfilled") {
+        await notifyTeamCompleted(crossWeekTeams[index], result.value);
+      }
+    }
+    const crossWeekFailure = crossWeekResults.find(
+      (result) => result.status === "rejected",
+    );
+    if (crossWeekFailure) {
+      throw crossWeekFailure.reason;
+    }
   }
 
   const sequentialTeams = getNightmareSequenceGroups(
     stateStore.snapshot(),
   ).sequential;
   for (const team of sequentialTeams) {
-    await runTeam(team);
+    const result = await runTeam(team);
+    await notifyTeamCompleted(team, result);
   }
 
   const beforeRestore = stateStore.snapshot();
@@ -1046,27 +1245,72 @@ async function runNightmareSequence({
 
 async function runNightmareLotteryAfterChallenge({
   teams,
+  tokenIds = null,
   lotterySettings,
   addTaskRunLog,
   runId,
   source,
+  completedTokenIds = [],
+  maxRounds,
+  stopOnRateLimit = true,
+  accountDelayMs = DEFAULT_NIGHTMARE_LOTTERY_ACCOUNT_DELAY_MS,
+  initialDelayMs = 0,
+  startMessage = "",
 }) {
   const settings = normalizeNightmareLotterySettings(lotterySettings);
   if (!settings.enabled)
     return { skipped: true, hadErrors: false, accounts: [] };
-  const accountIds = [
+  const requestedTokenIds = [
     ...new Set(
-      teams.flatMap((team) => getNightmareTeamAccountIds(team).map(String)),
+      (Array.isArray(tokenIds) && tokenIds.length > 0
+        ? tokenIds
+        : (teams || []).flatMap((team) => getNightmareTeamAccountIds(team))
+      ).map(String),
     ),
-  ];
-  if (accountIds.length === 0)
+  ].filter(Boolean);
+  if (requestedTokenIds.length === 0)
     return { skipped: true, hadErrors: false, accounts: [] };
-  const accountSet = new Set(accountIds);
-  const tokens = (await dataStore.listTokens()).filter((token) =>
-    accountSet.has(String(token.id)),
+  const completedSet = new Set(completedTokenIds.map(String));
+  const accountIds = requestedTokenIds.filter(
+    (tokenId) => !completedSet.has(tokenId),
   );
+  if (accountIds.length === 0) {
+    return {
+      skipped: true,
+      alreadyCompleted: true,
+      hadErrors: false,
+      accounts: [],
+    };
+  }
+  const accountSet = new Set(accountIds);
+  const allTokens = await dataStore.listTokens();
+  const tokens = allTokens.filter((token) => accountSet.has(String(token.id)));
+  const foundIds = new Set(tokens.map((token) => String(token.id)));
+  const missingTokenIds = accountIds.filter(
+    (tokenId) => !foundIds.has(tokenId),
+  );
+  if (missingTokenIds.length > 0) {
+    await addTaskRunLog(
+      `十殿寻宝有 ${missingTokenIds.length} 个账号不存在或已停用，已跳过`,
+      {
+        type: "warning",
+        taskType: "nightmareAutoLottery",
+        runId,
+        source,
+      },
+    );
+  }
+  if (tokens.length === 0) {
+    return {
+      skipped: missingTokenIds.length === 0,
+      hadErrors: missingTokenIds.length > 0,
+      accounts: [],
+      missingTokenIds,
+    };
+  }
   await addTaskRunLog(
-    `十殿挑战结束，开始为 ${tokens.length} 个账号领取本周铃铛并自动寻宝`,
+    startMessage ||
+      `十殿挑战结束，开始为 ${tokens.length} 个账号领取本周铃铛并自动寻宝`,
     {
       type: "info",
       taskType: "nightmareAutoLottery",
@@ -1076,6 +1320,10 @@ async function runNightmareLotteryAfterChallenge({
   );
   const accounts = await runNightmareLotteryAccounts({
     accounts: tokens,
+    maxRounds,
+    stopOnRateLimit,
+    accountDelayMs,
+    initialDelayMs,
     runAccount: async (token) => {
       let client = null;
       try {
@@ -1129,9 +1377,18 @@ async function runNightmareLotteryAfterChallenge({
         client?.disconnect();
       }
     },
-    onRetry: async ({ accounts: retryAccounts, round, delayMs }) => {
+    onRetry: async ({
+      accounts: retryAccounts,
+      round,
+      delayMs,
+      rateLimitedCount = 0,
+    }) => {
+      const reason =
+        rateLimitedCount > 0
+          ? `${rateLimitedCount} 个账号因服务器限流待重试`
+          : `${retryAccounts.length} 个账号遇到临时错误待重试`;
       await addTaskRunLog(
-        `十殿寻宝本轮结束，${retryAccounts.length} 个账号因服务器限流待重试；${Math.ceil(delayMs / 1000)} 秒后执行第 ${round} 轮补跑：${retryAccounts.map((token) => token.name).join("、")}`,
+        `十殿寻宝本轮结束，${reason}；等待 ${Math.ceil(delayMs / 1000)} 秒冷却后执行第 ${round} 轮补跑：${retryAccounts.map((token) => token.name).join("、")}`,
         {
           type: "warning",
           taskType: "nightmareAutoLotteryRetry",
@@ -1141,8 +1398,78 @@ async function runNightmareLotteryAfterChallenge({
       );
     },
   });
-  const hadErrors = accounts.some((account) => !account.success);
-  return { skipped: false, hadErrors, accounts };
+  const hadErrors =
+    missingTokenIds.length > 0 || accounts.some((account) => !account.success);
+  return {
+    skipped: false,
+    hadErrors,
+    accounts,
+    missingTokenIds,
+  };
+}
+
+async function runNightmareTeamLotteryEarly({
+  team,
+  weeklyTeams = [team],
+  lotterySettings,
+  addTaskRunLog,
+  runId,
+  source,
+}) {
+  const settings = normalizeNightmareLotterySettings(lotterySettings);
+  if (!settings.enabled)
+    return { skipped: true, hadErrors: false, accounts: [] };
+  const batch = await loadNightmareWeeklyBatch(
+    weeklyTeams.length > 0 ? weeklyTeams : [team],
+  );
+  const cooldownUntilMs = Date.parse(batch.lotteryCooldownUntil || "");
+  if (Number.isFinite(cooldownUntilMs) && cooldownUntilMs > Date.now()) {
+    await addTaskRunLog(
+      `十殿队伍“${team.name}”已完成；服务器限流冷却还剩 ${Math.ceil((cooldownUntilMs - Date.now()) / 1000)} 秒，本队先行暂存，稍后统一补抽`,
+      {
+        type: "warning",
+        taskType: "nightmareAutoLottery",
+        runId,
+        source,
+      },
+    );
+    return {
+      skipped: true,
+      deferredByCooldown: true,
+      hadErrors: false,
+      accounts: [],
+      batch,
+    };
+  }
+  const completedTokenIds = completedNightmareLotteryTokenIds(batch);
+  const teamTokenIds = getNightmareTeamAccountIds(team);
+  if (teamTokenIds.every((id) => completedTokenIds.includes(String(id)))) {
+    return {
+      skipped: true,
+      alreadyCompleted: true,
+      hadErrors: false,
+      accounts: [],
+      batch,
+    };
+  }
+  const lottery = await runNightmareLotteryAfterChallenge({
+    teams: [team],
+    lotterySettings: settings,
+    addTaskRunLog,
+    runId,
+    source,
+    completedTokenIds,
+    maxRounds: 1,
+    stopOnRateLimit: true,
+    accountDelayMs: DEFAULT_NIGHTMARE_LOTTERY_ACCOUNT_DELAY_MS,
+    startMessage: `十殿队伍“${team.name}”挑战完成，立即为该队成员领取本周铃铛并自动寻宝`,
+  });
+  if (lottery.accounts.length > 0) {
+    await saveNightmareWeeklyBatch(
+      updateNightmareWeeklyBatchLotteryAccounts(batch, lottery.accounts),
+    );
+  }
+  return { ...lottery, batch };
 }
 
 async function runNightmareStarChallengeAfterSequence({
@@ -1379,13 +1706,42 @@ async function maybeRunNightmareWeeklyLottery({
     lotteryStartedAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   });
+  const completedTokenIds = completedNightmareLotteryTokenIds(batch);
+  const cooldownUntilMs = Date.parse(batch.lotteryCooldownUntil || "");
+  const initialDelayMs =
+    Number.isFinite(cooldownUntilMs) && cooldownUntilMs > Date.now()
+      ? cooldownUntilMs - Date.now()
+      : 0;
+  if (initialDelayMs > 0) {
+    await addTaskRunLog(
+      `服务器仍处于十殿寻宝限流冷却，等待 ${Math.ceil(initialDelayMs / 1000)} 秒后再补抽；已完成的 ${completedTokenIds.length} 个账号不会重复请求`,
+      {
+        type: "warning",
+        taskType: "nightmareAutoLotteryRetry",
+        runId,
+        source,
+      },
+    );
+  }
   const lottery = await runNightmareLotteryAfterChallenge({
     teams,
     lotterySettings,
     addTaskRunLog,
     runId,
     source,
+    completedTokenIds,
+    initialDelayMs,
   });
+  const stillRateLimited = lottery.accounts.some(
+    (account) => account.rateLimited,
+  );
+  if (lottery.accounts.length > 0 || completedTokenIds.length > 0) {
+    batch = await saveNightmareWeeklyBatch(
+      updateNightmareWeeklyBatchLotteryAccounts(batch, lottery.accounts, {
+        clearCooldown: !stillRateLimited,
+      }),
+    );
+  }
   const completedAt = new Date().toISOString();
   batch = await saveNightmareWeeklyBatch({
     ...batch,
@@ -1842,6 +2198,10 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
   const isNightmareStarChallenge = parsedTaskKeys.includes(
     "nightmareStarChallenge",
   );
+  const isNightmareLotteryManual =
+    parsedTaskKeys.length === 1 &&
+    parsedTaskKeys[0] === "nightmareAutoLottery" &&
+    Boolean(task.options?.nightmareLotteryManual);
   if (
     !isNightmareChallenge &&
     !isNightmareStarChallenge &&
@@ -2173,6 +2533,56 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
         source,
       },
     );
+  }
+
+  if (isNightmareLotteryManual) {
+    try {
+      const manualTokens = targetTokens.filter(
+        (token) => !blockedByDuplicate.has(token.id),
+      );
+      const lottery = await runNightmareLotteryAfterChallenge({
+        teams: [],
+        tokenIds: manualTokens.map((token) => token.id),
+        lotterySettings: {
+          ...(task.options?.nightmare?.lottery || {}),
+          enabled: true,
+        },
+        addTaskRunLog,
+        runId,
+        source,
+        startMessage: `手动十殿抽奖开始，将为 ${manualTokens.length} 个选中账号领取本周铃铛并清空免费寻宝次数`,
+      });
+      const failedIds = new Set(
+        lottery.accounts
+          .filter((account) => !account.success)
+          .map((account) => String(account.tokenId)),
+      );
+      for (const token of targetTokens) {
+        if (blockedByDuplicate.has(token.id)) failedIds.add(String(token.id));
+      }
+      const hadErrors = lottery.hadErrors || failedIds.size > 0;
+      await dataStore.markTaskRun(task.id);
+      return {
+        hadErrors,
+        failedTokenIds: [...failedIds],
+        deferredTokenIds: [],
+      };
+    } catch (error) {
+      await addTaskRunLog(`手动十殿抽奖失败：${error.message}`, {
+        type: "error",
+        taskType: "nightmareAutoLottery",
+        runId,
+        source,
+      });
+      await dataStore.markTaskRun(task.id);
+      return {
+        hadErrors: true,
+        failedTokenIds: targetTokens.map((token) => String(token.id)),
+        deferredTokenIds: [],
+      };
+    } finally {
+      taskLease.release();
+    }
   }
 
   const runTokenAttempt = async (
@@ -2653,6 +3063,15 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           addTaskRunLog,
           runId,
           source,
+          onTeamCompleted: (team) =>
+            runNightmareTeamLotteryEarly({
+              team,
+              weeklyTeams,
+              lotterySettings: nightmareExecution.lottery,
+              addTaskRunLog,
+              runId,
+              source,
+            }),
         });
         await setNightmareWeeklyBatchTeams(
           weeklyTeams,
@@ -2775,6 +3194,28 @@ async function executeTaskUnlocked(task, runId, { source = "nas" } = {}) {
           error: result.success ? null : "挑战次数已用完",
         },
       ]);
+      if (result.success) {
+        try {
+          await runNightmareTeamLotteryEarly({
+            team: nightmareTeam,
+            weeklyTeams,
+            lotterySettings: nightmareExecution.lottery,
+            addTaskRunLog,
+            runId,
+            source,
+          });
+        } catch (error) {
+          await addTaskRunLog(
+            `十殿队伍“${nightmareTeam.name}”完成后的即时寻宝异常，后续统一补抽会继续处理：${error.message}`,
+            {
+              type: "warning",
+              taskType: "nightmareAutoLottery",
+              runId,
+              source,
+            },
+          );
+        }
+      }
       const lottery = await maybeRunNightmareWeeklyLottery({
         teams: weeklyTeams,
         lotterySettings: nightmareExecution.lottery,
@@ -3983,12 +4424,17 @@ app.post("/api/nightmare/teams/:id/start", async (req, res) => {
   }
 });
 
-app.post("/api/nightmare/star-challenge", async (req, res) => {
+const handleNightmareStarManual = async (
+  req,
+  res,
+  { drawOnly = false } = {},
+) => {
   try {
     const taskId = "nightmare-star-manual";
+    const actionName = drawOnly ? "十殿星级挑战抽奖" : "十殿星级挑战";
     if (nightmareStarManualPending || runningTasks.has(taskId)) {
       return res.status(409).json({
-        error: "十殿星级挑战正在执行或排队中，请勿重复启动",
+        error: `${actionName}正在执行或排队中，请勿重复启动`,
       });
     }
     const requestedTokenIds = [
@@ -3996,7 +4442,7 @@ app.post("/api/nightmare/star-challenge", async (req, res) => {
     ];
     if (requestedTokenIds.length === 0) {
       return res.status(400).json({
-        error: "请至少选择一个要执行星级挑战的账号",
+        error: `请至少选择一个要执行${drawOnly ? "星级挑战抽奖" : "星级挑战"}的账号`,
       });
     }
     const enabledTokens = await dataStore.listTokens({ enabledOnly: true });
@@ -4016,7 +4462,7 @@ app.post("/api/nightmare/star-challenge", async (req, res) => {
     nightmareStarManualPending = true;
     const pseudoTask = {
       id: taskId,
-      name: "手动-十殿星级挑战",
+      name: `手动-${actionName}`,
       enabled: true,
       cron_expr: "0 0 1 1 *",
       selected_tasks: ["nightmareStarChallenge"],
@@ -4024,11 +4470,12 @@ app.post("/api/nightmare/star-challenge", async (req, res) => {
       options: {
         nightmare: settings.nightmare,
         nightmareStarManual: true,
+        nightmareStarDrawOnly: drawOnly,
       },
     };
     executeTask(pseudoTask, { source: "nas-manual" })
       .catch((error) =>
-        addLog("ERROR", "nightmare", `手动十殿星级挑战失败: ${error.message}`),
+        addLog("ERROR", "nightmare", `手动${actionName}失败: ${error.message}`),
       )
       .finally(() => {
         nightmareStarManualPending = false;
@@ -4036,7 +4483,7 @@ app.post("/api/nightmare/star-challenge", async (req, res) => {
     addLog(
       "INFO",
       "nightmare",
-      `手动十殿星级挑战已启动，共 ${tokenIds.length} 个账号`,
+      `手动${actionName}已启动，共 ${tokenIds.length} 个账号`,
       { taskId },
     );
     res.status(202).json({
@@ -4046,6 +4493,79 @@ app.post("/api/nightmare/star-challenge", async (req, res) => {
     });
   } catch (error) {
     nightmareStarManualPending = false;
+    res.status(400).json({ error: error.message });
+  }
+};
+
+app.post("/api/nightmare/star-challenge", (req, res) =>
+  handleNightmareStarManual(req, res),
+);
+app.post("/api/nightmare/star-lottery", (req, res) =>
+  handleNightmareStarManual(req, res, { drawOnly: true }),
+);
+
+app.post("/api/nightmare/lottery", async (req, res) => {
+  try {
+    const taskId = "nightmare-lottery-manual";
+    if (nightmareLotteryManualPending || runningTasks.has(taskId)) {
+      return res.status(409).json({
+        error: "十殿抽奖正在执行或排队中，请勿重复启动",
+      });
+    }
+    const requestedTokenIds = [
+      ...new Set((req.body?.token_ids || []).map(String).filter(Boolean)),
+    ];
+    if (requestedTokenIds.length === 0) {
+      return res.status(400).json({
+        error: "请至少选择一个要执行十殿抽奖的账号",
+      });
+    }
+    const enabledTokens = await dataStore.listTokens({ enabledOnly: true });
+    const enabledTokenIds = new Set(
+      enabledTokens.map((token) => String(token.id)),
+    );
+    const unavailableTokenIds = requestedTokenIds.filter(
+      (tokenId) => !enabledTokenIds.has(tokenId),
+    );
+    if (unavailableTokenIds.length > 0) {
+      return res.status(400).json({
+        error: `以下账号不存在或已停用：${unavailableTokenIds.join(", ")}`,
+      });
+    }
+    const settings = await dataStore.getBatchSettings();
+    nightmareLotteryManualPending = true;
+    const pseudoTask = {
+      id: taskId,
+      name: "手动-十殿抽奖",
+      enabled: true,
+      cron_expr: "0 0 1 1 *",
+      selected_tasks: ["nightmareAutoLottery"],
+      selected_tokens: requestedTokenIds,
+      options: {
+        nightmare: settings.nightmare,
+        nightmareLotteryManual: true,
+      },
+    };
+    executeTask(pseudoTask, { source: "nas-manual" })
+      .catch((error) =>
+        addLog("ERROR", "nightmare", `手动十殿抽奖失败: ${error.message}`),
+      )
+      .finally(() => {
+        nightmareLotteryManualPending = false;
+      });
+    addLog(
+      "INFO",
+      "nightmare",
+      `手动十殿抽奖已启动，共 ${requestedTokenIds.length} 个账号`,
+      { taskId },
+    );
+    res.status(202).json({
+      status: "running",
+      taskId,
+      accountCount: requestedTokenIds.length,
+    });
+  } catch (error) {
+    nightmareLotteryManualPending = false;
     res.status(400).json({ error: error.message });
   }
 });
@@ -4436,11 +4956,6 @@ app.delete("/api/tasks/:id", async (req, res) => {
 app.post("/api/tasks/:id/run", async (req, res) => {
   const task = await dataStore.getTask(req.params.id);
   if (!task) return res.status(404).json({ error: "任务不存在" });
-  if (parseTaskKeys(task).includes("nightmareChallenge")) {
-    return res.status(409).json({
-      error: "自动十殿不允许从定时任务列表立即执行，请到十殿配置页单队开始挑战",
-    });
-  }
   if (runningTasks.has(task.id)) {
     return res.status(409).json({ error: "任务正在执行" });
   }

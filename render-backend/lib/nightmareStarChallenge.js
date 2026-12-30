@@ -32,7 +32,6 @@ const STAR_ITEM_NAMES = Object.freeze({
   36998: "银质星章",
   36999: "金质星章",
 });
-const STAR_RATE_LIMIT_CODE = 400312;
 const STAR_RATE_LIMIT_RETRIES = 8;
 const STAR_RATE_LIMIT_DELAY_MS = 2500;
 
@@ -357,8 +356,10 @@ function protocolError(error) {
 
 function isRateLimitError(error) {
   return (
-    Number(error?.code) === STAR_RATE_LIMIT_CODE ||
-    /400312|操作过快|操作太快/.test(String(error?.message || error || ""))
+    [400312, 400340].includes(Number(error?.code)) ||
+    /400312|400340|操作过快|操作太快/.test(
+      String(error?.message || error || ""),
+    )
   );
 }
 

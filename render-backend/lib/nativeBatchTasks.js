@@ -2958,15 +2958,27 @@ export async function runNativeBatchTask(key, client, context) {
       return runNightmareAutoLottery(client, token, task);
     case "nightmareStarChallenge": {
       const expectedRoleId = expectedRoleIdFromToken(token);
+      const configuredStarSettings = normalizeNightmareStarSettings(
+        task?.options?.nightmare?.starChallenge || task?.options?.starChallenge,
+      );
+      const drawOnly = Boolean(task?.options?.nightmareStarDrawOnly);
       const result = await runNightmareStarChallenge(
         (cmd, params, timeout) => client.sendWithPromise(cmd, params, timeout),
         {
           roleId: Number(expectedRoleId || token.roleId) || 0,
           expectedRoleId,
-          settings: normalizeNightmareStarSettings(
-            task?.options?.nightmare?.starChallenge ||
-              task?.options?.starChallenge,
-          ),
+          settings: drawOnly
+            ? {
+                ...configuredStarSettings,
+                challengeEnabled: false,
+                autoClaim: false,
+                autoDraw: true,
+                drawCopper: true,
+                drawSilver: true,
+                drawGold: true,
+                maxDrawsPerCurrency: 100,
+              }
+            : configuredStarSettings,
           log: context.log,
         },
       );

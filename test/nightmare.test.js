@@ -6,10 +6,13 @@ import {
   getCharmInventoryNeeds,
   getMemberHealth,
   getNextMondayMidnight,
+  getNightmareOperationRetryDelay,
   getNightmareResumeLayer,
   getWaitUntilDelay,
+  isNightmareRetryableError,
   isRoomLayerCleared,
   NIGHTMARE_CREATE_RECOVERY_ATTEMPTS,
+  NIGHTMARE_OPERATION_RETRY_LIMIT,
   NIGHTMARE_PREPARATION_ATTEMPTS,
   NIGHTMARE_PREPARATION_RETRY_DELAY_MS,
   NightmareRunner,
@@ -77,6 +80,86 @@ test("nightmare retry configuration can disable retries", () => {
   });
   assert.equal(settings.teams[0].maxRetries, 0);
   assert.equal(settings.teams[0].maxAttempts, 1);
+});
+
+test("nightmare transient failures are retried ten times while exhausted safety failures are not retried again", () => {
+  assert.equal(NIGHTMARE_OPERATION_RETRY_LIMIT, 10);
+  assert.equal(isNightmareRetryableError(new Error("连接已关闭")), true);
+  assert.equal(
+    isNightmareRetryableError({ code: 200400, message: "限流" }),
+    true,
+  );
+  assert.equal(
+    isNightmareRetryableError({
+      roleIdentityMismatch: true,
+      message: "角色不一致",
+    }),
+    true,
+  );
+  assert.equal(
+    isNightmareRetryableError({ retryExhausted: true, message: "连接已关闭" }),
+    false,
+  );
+  assert.equal(
+    isNightmareRetryableError({ cleanupUncertain: true, message: "队伍仍在" }),
+    false,
+  );
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 10].map(getNightmareOperationRetryDelay),
+    [1000, 2000, 4000, 8000, 10000, 10000],
+  );
+});
+
+test("team preparation retries connection failures up to ten attempts", async () => {
+  let attempts = 0;
+  let cleanups = 0;
+  let reconnects = 0;
+  const runner = new NightmareRunner({
+    clients: new Map(),
+    tokens: new Map(),
+    sleep: async () => {},
+  });
+  runner.prepareMembers = async () => {
+    attempts += 1;
+    if (attempts < NIGHTMARE_PREPARATION_ATTEMPTS)
+      throw new Error("连接已关闭");
+    return { teamId: "team-recovered", activeTokenIds: ["a", "b"] };
+  };
+  runner.dismissChallenge = async () => {
+    cleanups += 1;
+    runner.teamCleanupConfirmed = true;
+  };
+  runner.reconnectAllAfterPreparationFailure = async () => {
+    reconnects += 1;
+  };
+  const result = await runner.prepareWithRetry(team(), {
+    maxAttempts: NIGHTMARE_PREPARATION_ATTEMPTS,
+  });
+  assert.equal(result.teamId, "team-recovered");
+  assert.equal(attempts, 10);
+  assert.equal(cleanups, 9);
+  assert.equal(reconnects, 9);
+});
+
+test("leader reconnect uses all ten automatic attempts", async () => {
+  let attempts = 0;
+  const client = {
+    connected: false,
+    connect: async () => {
+      attempts += 1;
+      if (attempts < 10) throw new Error("连接已关闭");
+      client.connected = true;
+    },
+    sendWithPromise: async () => ({ role: { roleId: 101 } }),
+  };
+  const runner = new NightmareRunner({
+    clients: new Map([["a", client]]),
+    tokens: new Map([["a", { id: "a", name: "队长", expectedRoleId: "101" }]]),
+    sleep: async () => {},
+  });
+  await runner.reconnectLeader("a");
+  assert.equal(attempts, 10);
+  assert.equal(runner.roleId("a"), 101);
 });
 
 test("nightmare lottery settings default on and stay bounded", () => {
@@ -620,6 +703,190 @@ test("prepared members are verified instead of trusting failed prepare responses
       return true;
     },
   );
+});
+
+test("a configured member join failure aborts and retries the whole team before any room or fight command", async () => {
+  let failSecondMemberJoin = true;
+  let cleanups = 0;
+  let reconnectCycles = 0;
+  const commandLog = [];
+  const preparedMembers = new Set(["a"]);
+  const makeClient = (tokenId, roleId, formation) => ({
+    connected: true,
+    disconnect() {
+      this.connected = false;
+    },
+    async connect() {
+      this.connected = true;
+    },
+    send(cmd, params) {
+      commandLog.push({ tokenId, cmd, params });
+    },
+    async sendWithPromise(cmd, params) {
+      commandLog.push({ tokenId, cmd, params });
+      if (cmd === "matchteam_getroleteaminfo") return {};
+      if (cmd === "presetteam_getinfo") {
+        return { presetTeamInfo: { useTeamId: formation } };
+      }
+      if (cmd === "role_gettargetteam") {
+        return { teamInfo: { team: { 0: { id: roleId + 1000 } } } };
+      }
+      if (cmd === "hero_calcpowerbyteam") return {};
+      if (cmd === "matchteam_getrandteamlist") return {};
+      if (cmd === "matchteam_create") {
+        return { teamInfo: { teamId: "match-team-roster" } };
+      }
+      if (cmd === "matchteam_join") {
+        if (tokenId === "b" && failSecondMemberJoin) {
+          throw new Error("未连接");
+        }
+        return {};
+      }
+      if (cmd === "matchteam_getteaminfo") {
+        return {
+          teamInfo: {
+            teamId: "match-team-roster",
+            fightRoleBase: [
+              { roleId: 101, prepared: preparedMembers.has("a") ? 1 : 0 },
+              { roleId: 102, prepared: preparedMembers.has("b") ? 1 : 0 },
+              { roleId: 103, prepared: preparedMembers.has("c") ? 1 : 0 },
+            ],
+          },
+        };
+      }
+      if (cmd === "matchteam_memberprepare") {
+        preparedMembers.add(tokenId);
+        return {};
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    },
+  });
+  const clients = new Map([
+    ["a", makeClient("a", 101, 1)],
+    ["b", makeClient("b", 102, 2)],
+    ["c", makeClient("c", 103, 3)],
+  ]);
+  const runner = new NightmareRunner({
+    clients,
+    tokens: new Map([
+      ["a", { id: "a", name: "队长-101" }],
+      ["b", { id: "b", name: "主力-102" }],
+      ["c", { id: "c", name: "队员-103" }],
+    ]),
+    sleep: async () => {},
+  });
+  runner.roleIds.set("a", 101);
+  runner.roleIds.set("b", 102);
+  runner.roleIds.set("c", 103);
+  runner.dismissChallenge = async () => {
+    cleanups += 1;
+    runner.teamCleanupConfirmed = true;
+    runner.teamId = "";
+    runner.roomId = "";
+  };
+  runner.reconnectAllAfterPreparationFailure = async () => {
+    reconnectCycles += 1;
+    failSecondMemberJoin = false;
+    for (const client of clients.values()) client.connected = true;
+  };
+
+  const result = await runner.prepareWithRetry(
+    team({
+      leaderTokenId: "a",
+      mainTokenId: "b",
+      members: [
+        { tokenId: "a", formation: 1 },
+        { tokenId: "b", formation: 2 },
+        { tokenId: "c", formation: 3 },
+      ],
+    }),
+    { maxAttempts: 2 },
+  );
+
+  assert.deepEqual(result.activeTokenIds, ["a", "b", "c"]);
+  assert.equal(result.preparationAttempts, 2);
+  assert.equal(cleanups, 1);
+  assert.equal(reconnectCycles, 1);
+  assert.equal(
+    commandLog.filter(
+      ({ tokenId, cmd }) => tokenId === "b" && cmd === "matchteam_join",
+    ).length,
+    2,
+  );
+  assert.equal(
+    commandLog.filter(({ cmd }) => cmd === "matchteam_memberprepare").length,
+    2,
+  );
+  assert.equal(
+    commandLog.some(({ cmd }) =>
+      [
+        "matchteam_openteam",
+        "nightmare_fight",
+        "nightmare_setfighter",
+      ].includes(cmd),
+    ),
+    false,
+  );
+});
+
+test("an opened room missing a configured member is dismissed before the first fight", async () => {
+  let layersRun = 0;
+  let dismissals = 0;
+  const runner = new NightmareRunner({
+    clients: new Map(),
+    tokens: new Map([
+      ["a", { id: "a", name: "队长-101" }],
+      ["b", { id: "b", name: "主力-102" }],
+      ["c", { id: "c", name: "队员-103" }],
+    ]),
+    sleep: async () => {},
+    now: () => new Date("2026-12-08T04:00:00.000Z"),
+  });
+  runner.attachRoomListeners = () => {};
+  runner.dispose = () => {};
+  runner.initializeRoleIds = async () => {};
+  runner.roleIds.set("a", 101);
+  runner.roleIds.set("b", 102);
+  runner.roleIds.set("c", 103);
+  runner.prepareMembers = async () => {
+    runner.teamId = "match-team-roster";
+    runner.activeTokenIds = ["a", "b", "c"];
+    return { teamId: runner.teamId, activeTokenIds: ["a", "b", "c"] };
+  };
+  runner.openRoom = async () => {
+    runner.roomId = "room-roster";
+    runner.verifyRoomRoster({
+      fightRoleBase: [{ roleId: 101 }, { roleId: 103 }],
+    });
+  };
+  runner.runLayer = async () => {
+    layersRun += 1;
+    return true;
+  };
+  runner.dismissChallenge = async () => {
+    dismissals += 1;
+    runner.teamCleanupConfirmed = true;
+    runner.roomId = "";
+    runner.teamId = "";
+  };
+  runner.restoreFormations = async () => {};
+
+  await assert.rejects(
+    runner.runChallenge(team({ maxAttempts: 1 }), {
+      state: { taskId: "task-roster" },
+    }),
+    (error) => {
+      assert.equal(error.roomRosterIncomplete, true);
+      assert.equal(error.teamJoinFailure, true);
+      assert.deepEqual(error.rosterTokenIds, ["b"]);
+      assert.equal(error.cleanupConfirmed, true);
+      assert.equal(error.cleanupUncertain, false);
+      assert.equal(isNightmareRetryableError(error), true);
+      return true;
+    },
+  );
+  assert.equal(layersRun, 0);
+  assert.equal(dismissals, 1);
 });
 
 test("preparation reconnect delay is capped at ten seconds", () => {
