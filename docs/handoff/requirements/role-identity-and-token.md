@@ -1,7 +1,7 @@
 # 角色身份与 Token 设计
 
 > 状态：已实现并在线上验证
-> 交接同步：2026-12-05 CST
+> 交接同步：2026-12-19 CST
 > 目标：防止 Token 串号后把任务执行到错误游戏角色
 
 ## 1. 身份来源
@@ -95,6 +95,15 @@ token-refresh-credentials.json
 - 删除重复 Token 只要求 keeper 已同步到服务器且服务器已有可用 BIN，不再受其他
   账号缺少本地 BIN 影响。
 
+单角色 BIN 页面支持一次选择或拖入多个 `.bin` / `.dmp` 文件：
+
+- 文件按顺序逐个认证，文件之间保留短暂间隔；每个文件显示排队、认证、限速等待、成功、失败或取消状态。
+- 可随时终止后续读取；认证失败保留服务器原始错误原因和错误码，不添加 Token。
+- 只有点击“添加 Token”后才保存 BIN 和账号。保存失败的文件保留在列表中，可重试，不留下半写入账号。
+- `bin-<区服>服-<索引>-<角色ID>-<名称>.bin` 会提取稳定 `expectedRoleId`。同一角色即使新 BIN 字节哈希不同，也按稳定角色合并。
+- 更新已有角色时，IndexedDB 凭据使用原 keeper ID 保存；Token ID、分组、备注和创建时间保持不变，其他同角色重复记录及旧 BIN 映射清理。
+- 同一批次同时按凭据哈希和稳定角色 ID 去重，重复文件不会再次进入认证。
+
 ## 4. Token 自动刷新
 
 - 默认阈值：约 20 小时
@@ -104,6 +113,10 @@ token-refresh-credentials.json
 - 多账号刷新之间默认间隔 2.5 秒
 - 刷新必须发生在账号锁获取之后
 - 浏览器旧 Token 不能覆盖服务器新 Token
+- Socket 打开只表示传输已连接，收到成功的 `role_getroleinforesp` 前仍为未认证；未认证期间保持登录超时计时。
+- Token 失效、认证失败或登录响应错误时保留服务端 hint、原始错误和错误码，断开当前连接并释放连接锁。
+- 已取消、已替换或旧批次的连接不能关闭或覆盖新连接；所有关闭和重连都核对连接所有权。
+- 登录前普通业务错误不把有效凭据标成过期；登录后的游戏业务错误也不得误中断仍有效的连接。
 
 接口：
 
@@ -159,6 +172,8 @@ src/utils/dailyTaskRunner.js
 render-backend/lib/localStore.js
 render-backend/server.js
 src/stores/tokenStore.ts
+src/utils/binTokenImport.js
+src/utils/tokenLogin.js
 src/utils/serverTokenSync.js
 src/utils/nasTokenBootstrap.js
 src/views/TokenImport/SingleBinTokenForm.vue
@@ -175,6 +190,7 @@ test/tokenRefresh.test.js
 test/serverTokenSync.test.js
 test/nasTokenBootstrap.test.js
 test/tokenBinDedupeUi.test.js
+test/tokenLogin.test.js
 ```
 
 ## 8. 验收
@@ -184,6 +200,9 @@ test/tokenBinDedupeUi.test.js
 - 修复失败不能继续写操作。
 - 重复预期角色整组停止。
 - 同角色 BIN 重新导入会更新原本地 Token，不新增重复记录。
+- 批量 BIN 认证失败、终止或存储失败不会留下新增 Token，失败原因可见且可重试。
+- 新 BIN 字节发生变化时仍更新原稳定角色，旧重复记录被清理。
+- 点击连接后认证成功前不会显示为已登录；失效凭据显示中文原因和实际错误码。取消或替换连接后，旧连接不能影响新连接。
 - 页面恢复和批量同步会自动清理同角色旧本地 Token。
 - 服务器首次连接失败可使用存量 BIN 原地恢复并仅重试一次。
 - Token 刷新不能抢掉运行中的连接。
