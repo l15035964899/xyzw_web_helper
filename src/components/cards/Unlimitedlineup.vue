@@ -261,12 +261,12 @@
                   <n-button
                     type="primary"
                     size="tiny"
-                    @click.stop="
-                      applyLineup(lineup);
-                      savedLineupsModalVisible = false;
-                    "
+                    @click.stop="applyLineup(lineup)"
                     :loading="lineup.applying"
-                    :disabled="lineup.teamId !== currentTeamId"
+                    :disabled="
+                      lineup.teamId !== currentTeamId ||
+                      (applyingLineup && !lineup.applying)
+                    "
                   >
                     应用
                   </n-button>
@@ -353,6 +353,58 @@
             </div>
           </div>
         </div>
+      </n-modal>
+
+      <n-modal
+        v-model:show="applyProgressVisible"
+        preset="card"
+        :title="applyProgressTitle"
+        :closable="!applyingLineup"
+        :close-on-esc="!applyingLineup"
+        :mask-closable="false"
+        style="width: 560px; max-width: 90vw"
+        :bordered="false"
+      >
+        <div class="lineup-apply-progress">
+          <div class="lineup-apply-progress-head">
+            <div>
+              <span class="lineup-apply-label">目标阵容</span>
+              <strong>{{ applyProgress.lineupName }}</strong>
+            </div>
+            <div class="lineup-apply-timer">
+              <span class="lineup-apply-label">已消耗</span>
+              <strong>{{ formatApplyElapsed(applyProgress.elapsedMs) }}</strong>
+            </div>
+          </div>
+          <NProgress
+            type="line"
+            :percentage="applyProgress.percentage"
+            :status="applyProgressStatus"
+            :stroke-width="16"
+            indicator-placement="inside"
+          />
+          <div class="lineup-apply-meta">
+            <span>{{ applyProgress.message }}</span>
+            <span v-if="applyProgress.totalActions > 0">
+              已执行 {{ applyProgress.actionCount }} /
+              {{ applyProgress.totalActions }} 步
+            </span>
+          </div>
+          <div v-if="applyProgress.error" class="lineup-apply-error">
+            {{ applyProgress.error }}
+          </div>
+        </div>
+        <template #footer>
+          <div class="lineup-apply-footer">
+            <n-button
+              v-if="!applyingLineup"
+              type="primary"
+              @click="applyProgressVisible = false"
+            >
+              关闭
+            </n-button>
+          </div>
+        </template>
       </n-modal>
 
       <n-modal
@@ -566,8 +618,13 @@
 </template>
 
 <script setup>
-import { NInput, useDialog, useMessage } from "naive-ui";
-import { computed, h, onMounted, ref, watch } from "vue";
+import { NInput, NProgress, useDialog, useMessage } from "naive-ui";
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  executeLineupAlignment,
+  listLineupRuns,
+  previewLineupAlignment,
+} from "@/api/lineup";
 import { useTokenStore } from "@/stores/tokenStore";
 import {
   color,
@@ -581,6 +638,7 @@ import {
   PearlMap,
   weapon,
 } from "@/utils/HeroList.js";
+import { buildFullLineupPreset } from "@/utils/lineupPreset.js";
 import MyCard from "../Common/MyCard.vue";
 
 const tokenStore = useTokenStore();
@@ -652,6 +710,176 @@ const draggedHeroId = ref(null);
 const dragOverPosition = ref(null);
 
 const STORAGE_KEY = "saved_lineups";
+
+const applyProgressVisible = ref(false);
+const applyingLineup = ref(false);
+const applyProgress = ref({
+  lineupName: "",
+  state: "running",
+  percentage: 0,
+  actionCount: 0,
+  totalActions: 0,
+  message: "正在准备",
+  error: "",
+  elapsedMs: 0,
+});
+let applyStartedAt = 0;
+let applyElapsedTimer = null;
+let applyPollTimer = null;
+let applyPollBusy = false;
+
+const LINEUP_PHASE_LABELS = {
+  planned: "生成执行计划",
+  swapping: "互换武将培养包",
+  position: "调整站位",
+  artifact: "调整鱼灵和鱼珠",
+  pearl: "同步鱼珠技能",
+  quenchFace: "调整装备翻面",
+  research: "同步军团科技",
+  weapon: "切换主武器",
+  pet: "切换宠物",
+  skin: "调整武将皮肤",
+};
+
+const applyProgressStatus = computed(() => {
+  if (applyProgress.value.state === "success") return "success";
+  if (applyProgress.value.state === "error") return "error";
+  return "default";
+});
+
+const applyProgressTitle = computed(() => {
+  if (applyProgress.value.state === "success") return "阵容应用完成";
+  if (applyProgress.value.state === "error") return "阵容应用失败";
+  return "正在应用阵容";
+});
+
+const formatApplyElapsed = (ms) => {
+  const tenths = Math.max(0, Math.floor((Number(ms) || 0) / 100));
+  const minutes = Math.floor(tenths / 600);
+  const seconds = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
+  return `${String(minutes).padStart(2, "0")}:${seconds}`;
+};
+
+const describeApplyRun = (run) => {
+  const status = String(run?.status || "");
+  if (status === "verification_failed") return "最终验收失败，正在自动恢复";
+  if (status === "failed_recovered") {
+    return "执行失败，已自动恢复到运行前状态";
+  }
+  if (status === "manual_intervention_required") {
+    return "执行失败，需要人工处理";
+  }
+  if (status === "completed") return "执行完成，最终读回一致";
+  if (status === "recovered") return "阵容已恢复";
+  const phase = String(run?.phase || "");
+  if (phase.startsWith("recovering:")) {
+    const label =
+      LINEUP_PHASE_LABELS[phase.slice("recovering:".length)] ||
+      phase.slice("recovering:".length);
+    return `正在恢复：${label}`;
+  }
+  if (phase === "recovering") return "执行失败，正在自动恢复";
+  if (phase === "finished" || phase === "completed") return "最终读回验收中";
+  const label = LINEUP_PHASE_LABELS[phase];
+  return label ? `正在${label}` : "服务器正在执行对齐事务";
+};
+
+const updateApplyProgress = (patch) => {
+  applyProgress.value = { ...applyProgress.value, ...patch };
+};
+
+const stopApplyElapsedTimer = () => {
+  if (!applyElapsedTimer) return;
+  window.clearInterval(applyElapsedTimer);
+  applyElapsedTimer = null;
+};
+
+const stopApplyPolling = () => {
+  if (applyPollTimer) {
+    window.clearInterval(applyPollTimer);
+    applyPollTimer = null;
+  }
+  applyPollBusy = false;
+};
+
+const stopApplyTimers = () => {
+  stopApplyElapsedTimer();
+  stopApplyPolling();
+};
+
+const startApplyProgress = (lineup) => {
+  stopApplyTimers();
+  applyStartedAt = Date.now();
+  applyProgressVisible.value = true;
+  applyingLineup.value = true;
+  applyProgress.value = {
+    lineupName: lineup.name || "已保存阵容",
+    state: "running",
+    percentage: 2,
+    actionCount: 0,
+    totalActions: 0,
+    message: "正在读取账号并生成完整对齐方案",
+    error: "",
+    elapsedMs: 0,
+  };
+  applyElapsedTimer = window.setInterval(() => {
+    applyProgress.value.elapsedMs = Date.now() - applyStartedAt;
+  }, 100);
+};
+
+const startApplyPolling = (tokenId, knownIds, targetName) => {
+  stopApplyPolling();
+  const poll = async () => {
+    if (applyPollBusy || !applyingLineup.value) return;
+    applyPollBusy = true;
+    try {
+      const runs = await listLineupRuns();
+      if (!applyingLineup.value) return;
+      const run = (Array.isArray(runs) ? runs : []).find(
+        (item) =>
+          String(item?.tokenId) === String(tokenId) &&
+          !knownIds.has(String(item?.id)) &&
+          (!targetName || String(item?.targetName || "") === targetName),
+      );
+      if (!run) return;
+      const actionCount = Number(run.actionCount) || 0;
+      const totalActions = Math.max(
+        Number(run.plannedActionCount) || 0,
+        applyProgress.value.totalActions,
+        actionCount,
+      );
+      let percentage = applyProgress.value.percentage;
+      if (["completed", "failed_recovered", "recovered"].includes(run.status)) {
+        percentage = Math.max(percentage, 99);
+      } else if (run.status === "manual_intervention_required") {
+        percentage = Math.max(percentage, 95);
+      } else {
+        const ratio =
+          totalActions > 0 ? Math.min(1, actionCount / totalActions) : 0.5;
+        let calculated = 8 + Math.round(ratio * 87);
+        if (
+          run.status === "recovering" ||
+          String(run.phase || "").startsWith("recovering")
+        ) {
+          calculated = Math.max(calculated, 95);
+        }
+        percentage = Math.max(percentage, Math.min(96, calculated));
+      }
+      updateApplyProgress({
+        percentage,
+        actionCount,
+        totalActions,
+        message: describeApplyRun(run),
+      });
+    } catch {
+      // Progress polling is informative; the execution request remains authoritative.
+    } finally {
+      applyPollBusy = false;
+    }
+  };
+  applyPollTimer = window.setInterval(poll, 500);
+  poll();
+};
 
 const syncLegionResearch = async (tokenId, targetResearch) => {
   if (!targetResearch || Object.keys(targetResearch).length === 0) {
@@ -1490,12 +1718,21 @@ const saveCurrentLineup = async () => {
       };
     });
 
-    savedLineups.value.unshift({
-      id: generateLineupId(),
+    const lineupId = generateLineupId();
+    const fullPreset = buildFullLineupPreset({
+      id: lineupId,
       name: lineupName,
+      role,
+      teamId: currentTeamId.value,
+      teamInfo,
+      editingHeroes: editingHeroes.value,
+      weaponId,
+    });
+
+    savedLineups.value.unshift({
+      ...fullPreset,
       heroes: heroesData,
       teamId: currentTeamId.value,
-      savedAt: Date.now(),
       applying: false,
       legionResearch,
       weaponId,
@@ -1685,7 +1922,7 @@ const applyHeroLevel = async (
   return { success: true, message: `等级已升至 ${actualCurrentLevel}` };
 };
 
-const applyLineup = async (lineup) => {
+const applyLegacyLineup = async (lineup) => {
   const token = tokenStore.selectedToken;
   if (!token) {
     message.warning("请先选择Token");
@@ -2147,6 +2384,118 @@ const applyLineup = async (lineup) => {
   }
 };
 
+const applyLineup = async (lineup) => {
+  if (applyingLineup.value) {
+    message.warning("已有阵容正在应用，请等待当前事务完成");
+    return;
+  }
+
+  const token = tokenStore.selectedToken;
+  if (!token) {
+    message.warning("请先选择Token");
+    return;
+  }
+
+  if (lineup.teamId !== currentTeamId.value) {
+    message.warning(
+      `此阵容仅适用于阵容槽位 ${lineup.teamId}，当前槽位为 ${currentTeamId.value}`,
+    );
+    return;
+  }
+
+  savedLineupsModalVisible.value = false;
+  if (!lineup?.formation?.heroes) {
+    await applyLegacyLineup(lineup);
+    return;
+  }
+
+  const tokenId = String(token.id);
+  const target = { presets: [lineup] };
+  lineup.applying = true;
+  state.value.isRunning = true;
+  startApplyProgress(lineup);
+
+  try {
+    const preview = await previewLineupAlignment({
+      token_id: tokenId,
+      target,
+    });
+    const totalActions = Array.isArray(preview.actions)
+      ? preview.actions.length
+      : 0;
+    updateApplyProgress({
+      percentage: 10,
+      totalActions,
+      message: "只读方案已生成，正在启动服务器执行",
+    });
+
+    try {
+      const existingRuns = await listLineupRuns();
+      const knownIds = new Set(
+        (Array.isArray(existingRuns) ? existingRuns : []).map((run) =>
+          String(run.id),
+        ),
+      );
+      startApplyPolling(tokenId, knownIds, String(lineup.name || ""));
+    } catch {
+      // Execution can still proceed if the progress list is temporarily unavailable.
+    }
+
+    const result = await executeLineupAlignment({
+      token_id: tokenId,
+      target,
+      planHash: preview.planHash,
+    });
+    stopApplyTimers();
+    const elapsedMs = Math.max(0, Date.now() - applyStartedAt);
+    const finalActionCount = Number(
+      result?.run?.actions?.length ?? applyProgress.value.actionCount,
+    );
+    const finalTotal = Math.max(
+      applyProgress.value.totalActions,
+      finalActionCount || 0,
+    );
+    applyProgress.value = {
+      ...applyProgress.value,
+      state: "success",
+      percentage: 100,
+      actionCount: finalActionCount || 0,
+      totalActions: finalTotal,
+      message:
+        result?.verification?.ok === false
+          ? "执行完成，但最终验收存在差异"
+          : "执行完成，最终读回一致",
+      error: "",
+      elapsedMs,
+    };
+    message.success(
+      `阵容 “${lineup.name || "未命名阵容"}” 已应用，耗时 ${formatApplyElapsed(elapsedMs)}`,
+    );
+    if (tokenStore.getWebSocketStatus(token.id) === "connected") {
+      lastRefreshTime = 0;
+      refreshTeamInfo();
+    }
+  } catch (error) {
+    stopApplyTimers();
+    const errorMessage = error?.message || String(error);
+    const elapsedMs = Math.max(0, Date.now() - applyStartedAt);
+    applyProgress.value = {
+      ...applyProgress.value,
+      state: "error",
+      message: errorMessage.includes("已恢复到运行前状态")
+        ? "应用失败，已自动恢复到运行前状态"
+        : "应用失败",
+      error: errorMessage,
+      elapsedMs,
+    };
+    message.error(`应用阵容失败: ${errorMessage}`);
+  } finally {
+    applyingLineup.value = false;
+    lineup.applying = false;
+    state.value.isRunning = false;
+  }
+};
+
 const showTechModal = (lineup) => {
   selectedTechData.value = lineup.legionResearch || null;
   techModalVisible.value = true;
@@ -2220,8 +2569,12 @@ const exportLineups = async () => {
     }
 
     const exportData = {
+      app: "luoluo-lineup",
+      version: 1,
       roleId,
+      exportedAt: Date.now(),
       exportTime: Date.now(),
+      presets: savedLineups.value.filter((lineup) => lineup.formation),
       lineups: savedLineups.value,
     };
 
@@ -2439,6 +2792,10 @@ onMounted(() => {
       refreshTeamInfo();
     }
   }
+});
+
+onBeforeUnmount(() => {
+  stopApplyTimers();
 });
 </script>
 
@@ -3476,5 +3833,62 @@ onMounted(() => {
   font-size: var(--font-size-sm);
   text-align: center;
   padding: var(--spacing-lg);
+}
+
+.lineup-apply-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lineup-apply-progress-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lineup-apply-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.lineup-apply-progress-head strong {
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.lineup-apply-timer {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.lineup-apply-timer strong {
+  color: var(--primary-color);
+  font-size: 24px;
+}
+
+.lineup-apply-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.lineup-apply-error {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(208, 48, 80, 0.1);
+  color: #d03050;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.lineup-apply-footer {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

@@ -33,6 +33,7 @@ COPY src/utils/apexRules.js /src/utils/apexRules.js
 COPY src/utils/apexStageMap.js /src/utils/apexStageMap.js
 COPY src/utils/weeklyActivity.js /src/utils/weeklyActivity.js
 COPY src/utils/warGuessRewards.js /src/utils/warGuessRewards.js
+COPY src/utils/HeroList.js /src/utils/HeroList.js
 COPY --from=frontend /src/dist ./public
 
 RUN mkdir -p /data

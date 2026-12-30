@@ -147,6 +147,7 @@ export function createLocalStore({ dataDir }) {
   );
   const nightmareRunsFile = path.join(root, "nightmare-runs.json");
   const pushingRunsFile = path.join(root, "pushing-runs.json");
+  const lineupRunsFile = path.join(root, "lineup-runs.json");
   const weeklyActivityConfigFile = path.join(
     root,
     "weekly-activity-config.json",
@@ -555,6 +556,41 @@ export function createLocalStore({ dataDir }) {
     });
   }
 
+  async function listLineupRuns() {
+    const values = await readJson(lineupRunsFile, {});
+    return values && typeof values === "object" ? values : {};
+  }
+
+  async function getLineupRun(id) {
+    const values = await listLineupRuns();
+    return values[String(id)] || null;
+  }
+
+  async function saveLineupRun(run = {}) {
+    return mutate(async () => {
+      const id = String(run.id || run.operationId || "");
+      if (!id) throw new Error("阵容运行记录缺少 id");
+      const current = await listLineupRuns();
+      current[id] = {
+        ...run,
+        id,
+        updatedAt: run.updatedAt || new Date().toISOString(),
+      };
+      await writeJson(lineupRunsFile, current);
+      return current[id];
+    });
+  }
+
+  async function deleteLineupRun(id) {
+    return mutate(async () => {
+      const current = await listLineupRuns();
+      if (!Object.hasOwn(current, String(id))) return false;
+      delete current[String(id)];
+      await writeJson(lineupRunsFile, current);
+      return true;
+    });
+  }
+
   async function getWeeklyActivityConfig() {
     const value = await readJson(weeklyActivityConfigFile, null);
     return value && typeof value === "object" && !Array.isArray(value)
@@ -684,6 +720,10 @@ export function createLocalStore({ dataDir }) {
     getPushingRunState,
     savePushingRunState,
     deletePushingRunState,
+    listLineupRuns,
+    getLineupRun,
+    saveLineupRun,
+    deleteLineupRun,
     getWeeklyActivityConfig,
     saveWeeklyActivityConfig,
     getWeeklyActivityState,

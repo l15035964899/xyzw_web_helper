@@ -24,6 +24,9 @@ import {
   runResetBottles,
   runXuanwuBlessing,
 } from "./lib/gameTasks.js";
+import { LineupExecutor, LineupRunStore } from "./lib/lineupExecutor.js";
+import { createPreview } from "./lib/lineupPlanner.js";
+import { normalizeTargetPreset } from "./lib/lineupSnapshot.js";
 import { createLoginProxyMiddleware } from "./lib/loginProxy.js";
 import { getShanghaiLogRetentionCutoff } from "./lib/logRetention.js";
 import {
@@ -1887,12 +1890,14 @@ const accountReservedWaitingTasks = new Set();
 const runningNightmareTeams = new Set();
 const NIGHTMARE_STAR_AUTOMATION_CONCURRENCY = 4;
 let nightmareStarManualPending = false;
+let nightmareLotteryManualPending = false;
 const nightmareSequenceGate = new NightmareSequenceGate();
 let failedTaskRetryScheduler = null;
 const tokenLockQueue = new TokenLockQueue();
 const manualLeaseManager = new ManualLeaseManager({
   lockQueue: tokenLockQueue,
 });
+const lineupRunStore = new LineupRunStore({ dataStore });
 const tokenRefreshManager = createTokenRefreshManager({
   dataStore,
   addLog,
@@ -4615,6 +4620,94 @@ app.post("/api/nightmare/charm-purchase", async (req, res) => {
     res.json({ status: "running", taskId });
   } catch (error) {
     res.status(400).json({ error: error.message });
+  }
+});
+
+/** Acquire the shared account lock without stealing an active task or manual lease. */
+async function acquireLineupLock(tokenId, purpose) {
+  const id = String(tokenId || "");
+  if (!id) throw new Error("缺少 token_id");
+  if (tokenLockQueue.isLocked(id)) {
+    const error = new Error(`账号正被 ${tokenLockQueue.holder(id) || "其他任务"} 占用`);
+    error.code = "LINEUP_ACCOUNT_BUSY";
+    throw error;
+  }
+  const holder = `lineup:${purpose}:${randomUUID()}`;
+  await tokenLockQueue.acquire(id, holder);
+  return () => tokenLockQueue.release(id, holder);
+}
+
+async function withLineupClient(tokenId, purpose, callback) {
+  const release = await acquireLineupLock(tokenId, purpose);
+  let client;
+  try {
+    const token = await dataStore.getToken(String(tokenId));
+    if (!token) throw new Error("账号不存在");
+    client = gameClientForToken(token);
+    await client.connect(15_000);
+    return await callback(client, token);
+  } finally {
+    try { client?.disconnect(); } catch {}
+    release();
+  }
+}
+
+app.post("/api/lineup/preview", async (req, res) => {
+  try {
+    const tokenId = String(req.body?.token_id || req.body?.tokenId || "");
+    const preview = await withLineupClient(tokenId, "preview", async (client) => {
+      const role = await client.sendWithPromise("role_getroleinfo", {}, 12_000);
+      const wanted = normalizeTargetPreset(
+        req.body?.target,
+        req.body?.target_selector || req.body?.targetSelector || {},
+      );
+      return createPreview(role, wanted, { protectedHeroIds: req.body?.protected_hero_ids || req.body?.protectedHeroIds || [], weights: req.body?.weights || {} });
+    });
+    res.json(preview);
+  } catch (error) { res.status(error.code === "LINEUP_ACCOUNT_BUSY" ? 409 : 400).json({ error: error.message }); }
+});
+
+app.post("/api/lineup/runs", async (req, res) => {
+  try {
+    if (req.body?.confirm !== true) throw new Error("必须设置 confirm:true");
+    const tokenId = String(req.body?.token_id || req.body?.tokenId || "");
+    const result = await withLineupClient(tokenId, "execute", async (client) => {
+      const executor = new LineupExecutor({ client, runStore: lineupRunStore });
+      const events = [];
+      const completed = await executor.execute({ tokenId, target: req.body?.target, targetSelector: req.body?.target_selector || req.body?.targetSelector || {}, protectedHeroIds: req.body?.protected_hero_ids || req.body?.protectedHeroIds || [], weights: req.body?.weights || {}, planHash: req.body?.plan_hash || req.body?.planHash, confirm: true, onEvent: (event) => { if (events.length < 2_000) events.push(event); } });
+      return { ...completed, events };
+    });
+    res.json({ id: result.id, status: result.status, verification: result.verification, preview: result.preview, events: result.events, run: result.runs });
+  } catch (error) { res.status(error.code === "LINEUP_ACCOUNT_BUSY" ? 409 : 400).json({ error: error.message, operation_id: error.operationId, rollback: error.rollback }); }
+});
+
+app.get("/api/lineup/runs", async (req, res) => {
+  try {
+    res.json((await lineupRunStore.list()).map(({ id, tokenId, roleId, status, phase, targetName, createdAt, updatedAt, actions, initialPreview }) => ({ id, tokenId, roleId, status, phase, targetName, createdAt, updatedAt, actionCount: Array.isArray(actions) ? actions.length : 0, plannedActionCount: Array.isArray(initialPreview?.actions) ? initialPreview.actions.length : 0 })));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+app.post("/api/lineup/runs/:id/recover", async (req, res) => {
+  try {
+    const existing = await lineupRunStore.get(req.params.id);
+    if (!existing) return res.status(404).json({ error: "运行记录不存在" });
+    const result = await withLineupClient(existing.tokenId, "recover", async (client) => {
+      const executor = new LineupExecutor({ client, runStore: lineupRunStore });
+      return executor.recover(req.params.id);
+    });
+    res.json(result);
+  } catch (error) { res.status(error.code === "LINEUP_ACCOUNT_BUSY" ? 409 : 400).json({ error: error.message }); }
+});
+
+app.get("/api/lineup/runs/:id", async (req, res) => {
+  try {
+    const run = await lineupRunStore.get(req.params.id);
+    if (!run) return res.status(404).json({ error: "运行记录不存在" });
+    delete run.beforeSnapshot;
+    res.json(run);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
   }
 });
 

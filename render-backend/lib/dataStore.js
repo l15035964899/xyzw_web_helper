@@ -16,6 +16,7 @@ function createSupabaseStore(url, key) {
   let batchSettingsInitialized = false;
   const nightmareRunStates = {};
   const pushingRunStates = {};
+  const lineupRuns = {};
   let weeklyActivityConfig = null;
   let weeklyActivityState = null;
   const studyRetryStates = {};
@@ -210,6 +211,31 @@ function createSupabaseStore(url, key) {
     return true;
   }
 
+  async function listLineupRuns() {
+    return { ...lineupRuns };
+  }
+
+  async function getLineupRun(id) {
+    return lineupRuns[String(id)] || null;
+  }
+
+  async function saveLineupRun(run = {}) {
+    const id = String(run.id || run.operationId || "");
+    if (!id) throw new Error("阵容运行记录缺少 id");
+    lineupRuns[id] = {
+      ...run,
+      id,
+      updatedAt: run.updatedAt || new Date().toISOString(),
+    };
+    return { ...lineupRuns[id] };
+  }
+
+  async function deleteLineupRun(id) {
+    if (!Object.hasOwn(lineupRuns, String(id))) return false;
+    delete lineupRuns[String(id)];
+    return true;
+  }
+
   async function getWeeklyActivityConfig() {
     return weeklyActivityConfig ? { ...weeklyActivityConfig } : null;
   }
@@ -295,6 +321,10 @@ function createSupabaseStore(url, key) {
     getPushingRunState,
     savePushingRunState,
     deletePushingRunState,
+    listLineupRuns,
+    getLineupRun,
+    saveLineupRun,
+    deleteLineupRun,
     getWeeklyActivityConfig,
     saveWeeklyActivityConfig,
     getWeeklyActivityState,
