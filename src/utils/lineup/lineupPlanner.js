@@ -160,33 +160,50 @@ export function createPositionPlan(
   return actions;
 }
 
-function buildGlobalHolders(role) {
-  const artifact = new Map();
+function buildArtifactState(role) {
+  const available = new Map(
+    Object.entries(role.artifactInventory || {})
+      .map(([id, quantity]) => [Number(id), Number(quantity) || 0])
+      .filter(([id, quantity]) => id > 0 && quantity > 0),
+  );
   const pearl = new Map();
   const state = {};
   for (const [id, hero] of Object.entries(role.heroes)) {
     const artifactId = numericArtifact(hero.artifactId);
     const pearlId = numericArtifact(hero.pearlId);
     state[id] = { artifactId, pearlId };
-    if (artifactId) artifact.set(artifactId, id);
-    if (pearlId) pearl.set(pearlId, id);
+    if (pearlId) {
+      if (pearl.has(pearlId)) {
+        throw new Error(`当前角色重复装备同一枚鱼珠 ${pearlId}`);
+      }
+      pearl.set(pearlId, id);
+    }
   }
-  return { artifact, pearl, state };
+  return { available, pearl, state };
 }
 
-function releaseHero(holderState, heroId) {
-  const item = holderState.state[heroId];
-  if (holderState.artifact.get(item.artifactId) === heroId) {
-    holderState.artifact.delete(item.artifactId);
-  }
-  if (holderState.pearl.get(item.pearlId) === heroId) {
-    holderState.pearl.delete(item.pearlId);
+function adjustCount(counts, id, delta) {
+  if (!id) return;
+  const next = Math.max(0, (counts.get(id) || 0) + delta);
+  if (next > 0) counts.set(id, next);
+  else counts.delete(id);
+}
+
+function releaseHero(state, heroId) {
+  const item = state.state[heroId];
+  adjustCount(state.available, item.artifactId, 1);
+  if (state.pearl.get(item.pearlId) === heroId) {
+    state.pearl.delete(item.pearlId);
   }
   item.artifactId = 0;
   item.pearlId = 0;
 }
 
-/** Compute globally conflict-safe artifact/pearl unload and load actions. */
+/**
+ * Reconcile reusable fish-spirit types against their equipped and bag counts.
+ * `artifactId` is a catalogue/type id: several distinct copies may be equipped
+ * at once. Only the physical pearl referenced by `pearlId` remains exclusive.
+ */
 export function createArtifactPlan(
   roleInput,
   targetInput,
@@ -194,7 +211,7 @@ export function createArtifactPlan(
 ) {
   const role = normalizeRoleInput(roleInput);
   const target = normalizeTargetInput(targetInput);
-  const holders = buildGlobalHolders(role);
+  const state = buildArtifactState(role);
   const protectedSet = new Set([...protectedHeroIds].map(String));
   const targetHeroes = sortedHeroEntries(target);
   const targetIds = new Set(targetHeroes.map((hero) => String(hero.id)));
@@ -203,10 +220,28 @@ export function createArtifactPlan(
     artifactId: numericArtifact(hero.artifactId),
     pearlId: numericArtifact(hero.pearlId),
   }));
+  const demand = new Map();
+  const owned = new Map(state.available);
+  for (const hero of Object.values(role.heroes)) {
+    const artifactId = numericArtifact(hero.artifactId);
+    if (artifactId) adjustCount(owned, artifactId, 1);
+  }
+  for (const item of desired) {
+    if (!item.artifactId) continue;
+    demand.set(item.artifactId, (demand.get(item.artifactId) || 0) + 1);
+  }
+  for (const [artifactId, needed] of demand) {
+    const total = owned.get(artifactId) || 0;
+    if (needed > total) {
+      throw new Error(
+        `鱼灵 ${artifactId} 数量不足：目标需要 ${needed} 份，账号共有 ${total} 份`,
+      );
+    }
+  }
   const unload = new Set();
   const queueUnload = (heroId) => {
     const id = String(heroId);
-    const item = holders.state[id];
+    const item = state.state[id];
     if (!item) throw new Error(`鱼灵清理引用了不存在的英雄 ${id}`);
     if (!item.artifactId && !item.pearlId) return;
     if (protectedSet.has(id) && !targetIds.has(id)) {
@@ -215,7 +250,7 @@ export function createArtifactPlan(
     unload.add(id);
   };
   for (const item of desired) {
-    const current = holders.state[item.id];
+    const current = state.state[item.id];
     if (!current) throw new Error(`账号缺少目标英雄 ${item.id}`);
     if (
       current.artifactId === item.artifactId &&
@@ -223,20 +258,15 @@ export function createArtifactPlan(
     )
       continue;
     if (current.artifactId || current.pearlId) queueUnload(item.id);
-    if (item.artifactId) {
-      const artifactHolder = holders.artifact.get(item.artifactId);
-      if (artifactHolder && artifactHolder !== item.id)
-        queueUnload(artifactHolder);
-    }
     if (item.pearlId) {
-      const pearlHolder = holders.pearl.get(item.pearlId);
+      const pearlHolder = state.pearl.get(item.pearlId);
       if (pearlHolder && pearlHolder !== item.id) queueUnload(pearlHolder);
     }
   }
   const actions = [];
   const orderedUnload = [...unload].sort((a, b) => Number(a) - Number(b));
   for (const heroId of orderedUnload) {
-    const item = holders.state[heroId];
+    const item = state.state[heroId];
     actions.push(
       action(
         "artifact",
@@ -245,10 +275,10 @@ export function createArtifactPlan(
         `释放英雄 ${heroId} 当前的鱼灵 ${item.artifactId || "无"} / 鱼珠 ${item.pearlId || "无"}`,
       ),
     );
-    releaseHero(holders, heroId);
+    releaseHero(state, heroId);
   }
   for (const item of desired) {
-    const current = holders.state[item.id];
+    const current = state.state[item.id];
     if (
       current.artifactId === item.artifactId &&
       current.pearlId === item.pearlId
@@ -261,14 +291,45 @@ export function createArtifactPlan(
       if (item.pearlId) throw new Error(`英雄 ${item.id} 的鱼珠缺少鱼灵载体`);
       continue;
     }
-    if (holders.artifact.has(item.artifactId)) {
-      throw new Error(
-        `鱼灵 ${item.artifactId} 仍被英雄 ${holders.artifact.get(item.artifactId)} 占用`,
-      );
+    if ((state.available.get(item.artifactId) || 0) < 1) {
+      const donor = Object.entries(state.state)
+        .filter(
+          ([heroId, held]) =>
+            heroId !== item.id &&
+            held.artifactId === item.artifactId &&
+            !targetIds.has(heroId),
+        )
+        .map(([heroId]) => heroId)
+        .sort((a, b) => Number(a) - Number(b))
+        .find((heroId) => !protectedSet.has(heroId));
+      if (donor) {
+        const held = state.state[donor];
+        actions.push(
+          action(
+            "artifact",
+            "artifact_unload",
+            { heroId: Number(donor) },
+            `从英雄 ${donor} 回收鱼灵 ${held.artifactId}${held.pearlId ? ` / 鱼珠 ${held.pearlId}` : ""}`,
+          ),
+        );
+        releaseHero(state, donor);
+      }
     }
-    if (item.pearlId && holders.pearl.has(item.pearlId)) {
+    if ((state.available.get(item.artifactId) || 0) < 1) {
+      const protectedHolder = Object.entries(state.state).find(
+        ([heroId, held]) =>
+          protectedSet.has(heroId) && held.artifactId === item.artifactId,
+      );
+      if (protectedHolder) {
+        throw new Error(
+          `鱼灵 ${item.artifactId} 的剩余副本受英雄 ${protectedHolder[0]} 保护，无法继续装配`,
+        );
+      }
+      throw new Error(`鱼灵 ${item.artifactId} 的可用副本不足`);
+    }
+    if (item.pearlId && state.pearl.has(item.pearlId)) {
       throw new Error(
-        `鱼珠 ${item.pearlId} 仍被英雄 ${holders.pearl.get(item.pearlId)} 占用`,
+        `鱼珠 ${item.pearlId} 仍被英雄 ${state.pearl.get(item.pearlId)} 占用`,
       );
     }
     actions.push(
@@ -284,13 +345,13 @@ export function createArtifactPlan(
         `为英雄 ${item.id} 装配鱼灵 ${item.artifactId} 与鱼珠 ${item.pearlId || "无"}`,
       ),
     );
+    adjustCount(state.available, item.artifactId, -1);
     current.artifactId = item.artifactId;
     current.pearlId = item.pearlId;
-    holders.artifact.set(item.artifactId, item.id);
-    if (item.pearlId) holders.pearl.set(item.pearlId, item.id);
+    if (item.pearlId) state.pearl.set(item.pearlId, item.id);
   }
   for (const item of desired) {
-    const current = holders.state[item.id];
+    const current = state.state[item.id];
     if (
       current.artifactId !== item.artifactId ||
       current.pearlId !== item.pearlId
@@ -301,7 +362,11 @@ export function createArtifactPlan(
   return actions;
 }
 
-/** Compute pearl-skill unload/exchange/replace actions with cycle-safe simulation. */
+/**
+ * Move reusable pearl skills without treating a skill type as a unique object.
+ * A physical pearl id stays exclusive, while every mounted skill plus
+ * `pearlSkillStorage[skillId]` contributes to the available copy count.
+ */
 export function createPearlSkillPlan(
   roleInput,
   targetInput,
@@ -315,6 +380,11 @@ export function createPearlSkillPlan(
       String(id),
       Number(data?.skillId) || 0,
     ]),
+  );
+  const storage = new Map(
+    Object.entries(role.pearlSkillStorage || {})
+      .map(([id, count]) => [Number(id), Number(count) || 0])
+      .filter(([id, count]) => id > 0 && count > 0),
   );
   const locked = new Set();
   const actions = [];
@@ -340,9 +410,27 @@ export function createPearlSkillPlan(
       targetPearls.push({ pearlId, wanted });
     }
   }
+  const demand = new Map();
+  for (const { pearlId, wanted } of targetPearls) {
+    if (pearlId && wanted > 0) {
+      demand.set(wanted, (demand.get(wanted) || 0) + 1);
+    }
+  }
+  const available = new Map(storage);
+  for (const skillId of Object.values(skills)) {
+    if (skillId > 0) adjustCount(available, skillId, 1);
+  }
+  for (const [skillId, needed] of demand) {
+    const total = available.get(skillId) || 0;
+    if (needed > total) {
+      throw new Error(
+        `鱼珠技能 ${skillId} 数量不足：目标需要 ${needed} 枚，账号共有 ${total} 枚`,
+      );
+    }
+  }
   const targetPearlIds = new Set(
-    Object.values(target.formation.heroes)
-      .map((hero) => numericArtifact(hero.pearlId))
+    targetPearls
+      .map((item) => item.pearlId)
       .filter(Boolean)
       .map(String),
   );
@@ -357,9 +445,7 @@ export function createPearlSkillPlan(
   }
   for (const item of targetPearls.sort((a, b) => a.pearlId - b.pearlId)) {
     const { pearlId, wanted } = item;
-    if (!pearlId) {
-      continue;
-    }
+    if (!pearlId) continue;
     const pearlKey = String(pearlId);
     if (!(pearlKey in skills)) skills[pearlKey] = 0;
     const current = skills[pearlKey] || 0;
@@ -373,63 +459,60 @@ export function createPearlSkillPlan(
           "pearl",
           "pearl_unloadskill",
           { pearlId },
-          `卸下鱼珠 ${pearlId} 的技能 ${current}`,
+          `把鱼珠 ${pearlId} 的技能 ${current} 收回库存`,
         ),
       );
       skills[pearlKey] = 0;
+      adjustCount(storage, current, 1);
+      locked.add(pearlKey);
+      continue;
+    }
+    if ((storage.get(wanted) || 0) > 0) {
+      actions.push(
+        action(
+          "pearl",
+          "pearl_replaceskill",
+          { pearlId, skillId: wanted },
+          `消耗一枚库存鱼珠，把鱼珠 ${pearlId} 的技能 ${current || "空"} 替换为 ${wanted}`,
+          { targetSkill: wanted, returnedSkill: current },
+        ),
+      );
+      adjustCount(storage, wanted, -1);
+      adjustCount(storage, current, 1);
+      skills[pearlKey] = wanted;
       locked.add(pearlKey);
       continue;
     }
     const holder = Object.keys(skills).find(
       (pid) => pid !== pearlKey && skills[pid] === wanted && !locked.has(pid),
     );
-    if (holder) {
-      const ownerHero = pearlOwners.get(String(holder));
-      if (
-        ownerHero &&
-        protectedSet.has(ownerHero) &&
-        !targetPearlIds.has(String(holder))
-      ) {
-        throw new Error(
-          `鱼珠技能交换需要改动受保护英雄 ${ownerHero} 的鱼珠 ${holder}`,
-        );
-      }
-      actions.push(
-        action(
-          "pearl",
-          "pearl_exchangeskill",
-          {
-            pearlId1: pearlId,
-            pearlId2: Number(holder),
-          },
-          `将技能 ${wanted} 从鱼珠 ${holder} 交换到鱼珠 ${pearlId}`,
-          {
-            skillBefore: current,
-            skillAtHolderBefore: wanted,
-          },
-        ),
+    if (!holder) {
+      throw new Error(
+        `鱼珠技能 ${wanted} 没有可用的库存或可交换副本，无法装配到鱼珠 ${pearlId}`,
       );
-      skills[holder] = current;
-      skills[pearlKey] = wanted;
-      locked.add(pearlKey);
-    } else {
-      actions.push(
-        action(
-          "pearl",
-          "pearl_replaceskill",
-          {
-            pearlId,
-            skillId: wanted,
-          },
-          `把鱼珠 ${pearlId} 的技能 ${current || "空"} 替换为 ${wanted}`,
-          {
-            targetSkill: wanted,
-          },
-        ),
-      );
-      skills[pearlKey] = wanted;
-      locked.add(pearlKey);
     }
+    const ownerHero = pearlOwners.get(String(holder));
+    if (
+      ownerHero &&
+      protectedSet.has(ownerHero) &&
+      !targetPearlIds.has(String(holder))
+    ) {
+      throw new Error(
+        `鱼珠技能交换需要改动受保护英雄 ${ownerHero} 的鱼珠 ${holder}`,
+      );
+    }
+    actions.push(
+      action(
+        "pearl",
+        "pearl_exchangeskill",
+        { pearlId1: pearlId, pearlId2: Number(holder) },
+        `将技能 ${wanted} 从鱼珠 ${holder} 交换到鱼珠 ${pearlId}`,
+        { skillBefore: current, skillAtHolderBefore: wanted },
+      ),
+    );
+    skills[holder] = current;
+    skills[pearlKey] = wanted;
+    locked.add(pearlKey);
   }
   for (const { pearlId, wanted } of targetPearls) {
     if (pearlId && (skills[String(pearlId)] || 0) !== wanted) {
@@ -709,6 +792,8 @@ function previewHash(role, target, assignment, actions) {
       battleTeam: role.battleTeam,
       legionResearch: role.legionResearch,
       pearlMap: role.pearlMap,
+      pearlSkillStorage: role.pearlSkillStorage,
+      artifactInventory: role.artifactInventory,
       enchantMap: role.enchantMap,
       roleHeroes: Object.fromEntries(
         Object.values(role.heroes).map((hero) => [

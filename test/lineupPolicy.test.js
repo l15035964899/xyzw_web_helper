@@ -219,7 +219,7 @@ test("NAS saved lineup can be exported as a complete luoluo target preset", () =
   assert.equal(normalized.formation.heroes["108"].pearlSkillId, 3101);
 });
 
-test("target preset allows multiple heroes to carry the same pearl skill", () => {
+test("target preset allows distinct pearls with the same skill type", () => {
   const first = hero("108");
   const second = hero("112");
   Object.assign(first, {
@@ -234,7 +234,7 @@ test("target preset allows multiple heroes to carry the same pearl skill", () =>
   });
   const normalized = normalizeTargetPreset({
     schemaVersion: 1,
-    name: "重复鱼珠技能",
+    name: "同种鱼珠多份",
     roleId: 9,
     teamId: 1,
     formation: {

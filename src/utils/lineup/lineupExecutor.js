@@ -29,7 +29,6 @@ function createRunId() {
     return nibble.toString(16);
   });
 }
-
 const RATE_LIMIT =
   /200400|400312|400340|12400000|操作过快|操作过于频繁|操作太频繁/;
 const RETRYABLE =
@@ -369,14 +368,46 @@ function advanceRoleAfterSuccess(roleInput, entry) {
     }
     return role;
   }
-  if (cmd === "pearl_unloadskill") {
+  const changeCount = (field, id, delta) => {
+    if (!id) return;
+    const key = String(id);
+    const counts = role[field] || (role[field] = {});
+    const next = (Number(counts[key]) || 0) + delta;
+    if (next < 0) throw new Error(`${field}.${key} 可用数量不足`);
+    if (next > 0) counts[key] = next;
+    else delete counts[key];
+  };
+  if (cmd === "artifact_unload") {
+    const hero = role.heroes[String(params.heroId)];
+    if (!hero) throw new Error(`鱼灵卸下引用了不存在的英雄 ${params.heroId}`);
+    const artifactId =
+      Number(hero.artifactId) > 0 ? Number(hero.artifactId) : 0;
+    changeCount("artifactInventory", artifactId, 1);
+    hero.artifactId = -1;
+    hero.pearlId = 0;
+    hero.pearlSkillId = 0;
+  } else if (cmd === "artifact_load") {
+    const hero = role.heroes[String(params.heroId)];
+    if (!hero) throw new Error(`鱼灵装配引用了不存在的英雄 ${params.heroId}`);
+    const artifactId = Number(params.itemId) || 0;
+    if (!artifactId) throw new Error("artifact_load 缺少有效 itemId");
+    changeCount("artifactInventory", artifactId, -1);
+    hero.artifactId = artifactId;
+    hero.pearlId = Number(params.pearlId) || 0;
+  } else if (cmd === "pearl_unloadskill") {
     const key = String(params.pearlId);
+    const returned = Number(role.pearlMap[key]?.skillId) || 0;
     role.pearlMap[key] = { ...(role.pearlMap[key] || {}), skillId: 0 };
+    changeCount("pearlSkillStorage", returned, 1);
   } else if (cmd === "pearl_replaceskill") {
     const key = String(params.pearlId);
+    const wanted = Number(params.skillId) || 0;
+    const returned = Number(role.pearlMap[key]?.skillId) || 0;
+    changeCount("pearlSkillStorage", wanted, -1);
+    changeCount("pearlSkillStorage", returned, 1);
     role.pearlMap[key] = {
       ...(role.pearlMap[key] || {}),
-      skillId: Number(params.skillId) || 0,
+      skillId: wanted,
     };
   } else if (cmd === "pearl_exchangeskill") {
     const a = String(params.pearlId1);

@@ -284,7 +284,9 @@ function buildFixture() {
       2204: { skillId: 0 },
       2205: { skillId: 0 },
     },
-    pearlSkillStorage: {},
+    // The target needs two skills that are not mounted in the captured role;
+    // they are separate copies waiting in the pearl inventory.
+    pearlSkillStorage: { 3102: 1, 3104: 1 },
     enchantMap: {},
   };
 
@@ -304,6 +306,78 @@ function buildFixture() {
       battleTeam: { 0: "120", 1: "108", 2: "112", 3: "113", 4: "119" },
       heroes: targetHeroes,
       legionResearch: { 401: 2, 402: 1 },
+      enchantMap: {},
+    },
+  };
+  return { role, target };
+}
+
+function buildRepeatedInventoryFixture() {
+  const targetHeroes = {
+    102: hero({
+      id: 102,
+      mark: 51,
+      equipment: equipmentFor(51),
+      artifactId: 13015,
+      pearlId: 1,
+      pearlSkillId: 1033007,
+    }),
+    110: hero({
+      id: 110,
+      mark: 52,
+      equipment: equipmentFor(52),
+      artifactId: 13015,
+      pearlId: 2,
+      pearlSkillId: 1033007,
+    }),
+  };
+  const role = {
+    roleId: 9,
+    power: 0,
+    lordWeaponId: 0,
+    pet: { petUId: "", petId: 0, petActiveSkillId: 0, petLevel: 0 },
+    heroes: {
+      102: hero({
+        id: 102,
+        mark: 51,
+        equipment: equipmentFor(51),
+      }),
+      110: hero({
+        id: 110,
+        mark: 52,
+        equipment: equipmentFor(52),
+      }),
+    },
+    battleTeam: {},
+    items: {
+      13015: { itemId: 13015, quantity: 2, ext: null },
+    },
+    pearlMap: {
+      1: { skillId: 0 },
+      2: { skillId: 0 },
+    },
+    pearlSkillStorage: { 1033007: 2 },
+    legionResearch: {},
+    enchantMap: {},
+  };
+  const target = {
+    schemaVersion: 1,
+    uid: "repeated-copies",
+    name: "重复鱼灵与鱼珠",
+    roleId: 9,
+    teamId: 1,
+    formation: {
+      roleId: 9,
+      presetTeamId: 1,
+      power: 0,
+      lordWeaponId: 0,
+      petUId: "",
+      petId: 0,
+      petLevel: 0,
+      toyLevel: 0,
+      battleTeam: { 0: "102", 1: "110" },
+      heroes: targetHeroes,
+      legionResearch: {},
       enchantMap: {},
     },
   };
@@ -388,6 +462,15 @@ class FakeGameClient {
 
   _apply(cmd, params) {
     const s = this.state;
+    const changeCount = (field, id, delta) => {
+      if (!id) return;
+      const key = String(id);
+      const counts = s[field] || (s[field] = {});
+      const next = (Number(counts[key]) || 0) + delta;
+      if (next < 0) throw new Error(`${field}.${key} 可用数量不足`);
+      if (next > 0) counts[key] = next;
+      else delete counts[key];
+    };
     if (cmd === "hero_exchange") {
       const a = String(params.heroId);
       const b = String(params.targetHeroId);
@@ -435,6 +518,9 @@ class FakeGameClient {
     }
     if (cmd === "artifact_unload") {
       const hero = s.heroes[String(params.heroId)];
+      const artifactId =
+        Number(hero.artifactId) > 0 ? Number(hero.artifactId) : 0;
+      changeCount("artifactInventory", artifactId, 1);
       hero.artifactId = -1;
       hero.pearlId = 0;
       hero.pearlSkillId = 0;
@@ -444,6 +530,7 @@ class FakeGameClient {
       if (params.targetHeroId !== -1)
         throw new Error("artifact_load 缺少 targetHeroId:-1");
       const hero = s.heroes[String(params.heroId)];
+      changeCount("artifactInventory", Number(params.itemId), -1);
       hero.artifactId = Number(params.itemId);
       hero.pearlId = Number(params.pearlId) || 0;
       hero.pearlSkillId = hero.pearlId
@@ -454,6 +541,8 @@ class FakeGameClient {
     if (cmd === "pearl_replaceskill") {
       const key = String(params.pearlId);
       const retSkillId = Number(s.pearlMap[key]?.skillId) || 0;
+      changeCount("pearlSkillStorage", Number(params.skillId), -1);
+      changeCount("pearlSkillStorage", retSkillId, 1);
       s.pearlMap[key] = {
         ...(s.pearlMap[key] || {}),
         skillId: Number(params.skillId),
@@ -475,6 +564,7 @@ class FakeGameClient {
       const key = String(params.pearlId);
       const retSkillId = Number(s.pearlMap[key]?.skillId) || 0;
       s.pearlMap[key] = { ...(s.pearlMap[key] || {}), skillId: 0 };
+      changeCount("pearlSkillStorage", retSkillId, 1);
       this._syncPearlSkills();
       return { retSkillId };
     }
@@ -650,6 +740,7 @@ test("pearl plan restores duplicate snapshot skills without stealing a settled p
     10: { skillId: 1033015 },
     11: { skillId: 1033008 },
   };
+  before.pearlSkillStorage = { 1033008: 1, 1033018: 1 };
   const target = buildRestoreTarget(before, "运行前配置");
   const current = structuredClone(before);
   current.pearlMap = {
@@ -786,6 +877,54 @@ test("executor converges to the full target and manual recovery restores the exa
   assert.equal(after.toyLevel, 150);
   assert.equal(after.pet.petUId, "514-jfs");
   assert.deepEqual(after.legionResearch, { 301: 3 });
+});
+
+test("executor equips duplicate fish spirits and pearl copies, then restores both inventories", async () => {
+  const fixture = buildRepeatedInventoryFixture();
+  const original = normalizeRoleInfo({ role: fixture.role });
+  assert.deepEqual(original.artifactInventory, { 13015: 2 });
+  assert.deepEqual(original.pearlSkillStorage, { 1033007: 2 });
+
+  const { result, client, executor } = await previewAndExecute(fixture);
+  assert.equal(result.status, "completed");
+  assert.equal(result.verification.ok, true);
+  const completed = normalizeRoleInfo({ role: client.state });
+  assert.equal(completed.heroes[102].artifactId, 13015);
+  assert.equal(completed.heroes[110].artifactId, 13015);
+  assert.equal(completed.heroes[102].pearlId, 1);
+  assert.equal(completed.heroes[110].pearlId, 2);
+  assert.equal(completed.pearlMap[1].skillId, 1033007);
+  assert.equal(completed.pearlMap[2].skillId, 1033007);
+  assert.equal(completed.artifactInventory[13015] || 0, 0);
+  assert.equal(completed.pearlSkillStorage[1033007] || 0, 0);
+  assert.equal(
+    client.calls.filter(
+      (call) => call.cmd === "artifact_load" && call.params.itemId === 13015,
+    ).length,
+    2,
+  );
+  assert.equal(
+    client.calls.filter(
+      (call) =>
+        call.cmd === "pearl_replaceskill" && call.params.skillId === 1033007,
+    ).length,
+    2,
+  );
+
+  const recovered = await executor.recover(result.id);
+  assert.equal(recovered.status, "recovered");
+  assert.equal(recovered.rollback.ok, true);
+  const restored = normalizeRoleInfo({ role: client.state });
+  assert.deepEqual(restored.artifactInventory, { 13015: 2 });
+  assert.deepEqual(restored.pearlSkillStorage, { 1033007: 2 });
+  assert.equal(restored.heroes[102].artifactId, -1);
+  assert.equal(restored.heroes[110].artifactId, -1);
+  assert.equal(restored.pearlMap[1].skillId, 0);
+  assert.equal(restored.pearlMap[2].skillId, 0);
+  assert.deepEqual(
+    collectStateMismatches(restored, buildRestoreTarget(original)),
+    [],
+  );
 });
 
 test("uncertain non-idempotent writes read back instead of blindly resending", async () => {

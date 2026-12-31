@@ -100,6 +100,56 @@ function normalizedArtifactId(value) {
   return Number.isFinite(id) && id > 0 ? id : 0;
 }
 
+function normalizeArtifactInventory(items) {
+  const result = {};
+  const entries =
+    items instanceof Map
+      ? [...items.entries()]
+      : isObject(items)
+        ? Object.entries(items)
+        : [];
+  for (const [key, raw] of entries) {
+    const data = isObject(raw) ? raw : null;
+    const id = Number(data?.itemId ?? key);
+    const quantity = Number(data ? data.quantity : raw);
+    if (
+      Number.isSafeInteger(id) &&
+      id > 0 &&
+      Number.isSafeInteger(quantity) &&
+      quantity > 0
+    ) {
+      result[String(id)] = quantity;
+    }
+  }
+  return result;
+}
+
+function normalizePearlSkillStorage(storage) {
+  const result = {};
+  const entries =
+    storage instanceof Map
+      ? [...storage.entries()]
+      : isObject(storage)
+        ? Object.entries(storage)
+        : [];
+  for (const [key, raw] of entries) {
+    const data = isObject(raw) ? raw : null;
+    const id = Number(data?.skillId ?? key);
+    const quantity = Number(
+      data ? (data.quantity ?? data.count ?? data.num) : raw,
+    );
+    if (
+      Number.isSafeInteger(id) &&
+      id > 0 &&
+      Number.isSafeInteger(quantity) &&
+      quantity > 0
+    ) {
+      result[String(id)] = quantity;
+    }
+  }
+  return result;
+}
+
 function canonicalEquipmentPart(part) {
   if (!isObject(part)) return null;
   const entries = [];
@@ -226,7 +276,6 @@ export function normalizeTargetPreset(input, selector = {}) {
     },
   );
   const heroes = {};
-  const positiveArtifacts = new Set();
   const positivePearls = new Set();
   const heroEntries = Array.isArray(f.heroes)
     ? f.heroes.map((hero) => [String(hero?.heroId ?? hero?.id ?? ""), hero])
@@ -261,13 +310,9 @@ export function normalizeTargetPreset(input, selector = {}) {
     if (pearlSkillId > 0 && pearlId <= 0) {
       throw new Error(`英雄 ${id} 有鱼珠技能但缺少鱼珠`);
     }
-    if (artifactId > 0 && positiveArtifacts.has(artifactId)) {
-      throw new Error(`目标预设重复使用鱼灵 ${artifactId}`);
-    }
     if (pearlId > 0 && positivePearls.has(pearlId)) {
-      throw new Error(`目标预设重复使用鱼珠 ${pearlId}`);
+      throw new Error(`目标预设重复使用同一枚鱼珠 ${pearlId}`);
     }
-    if (artifactId > 0) positiveArtifacts.add(artifactId);
     if (pearlId > 0) positivePearls.add(pearlId);
     heroes[id] = {
       id,
@@ -465,10 +510,10 @@ export function normalizeRoleInfo(response) {
     heroes,
     legionResearch,
     pearlMap,
-    pearlSkillStorage: cloneJson(
-      role.pearlSkillStorage || {},
-      "pearlSkillStorage",
+    artifactInventory: normalizeArtifactInventory(
+      role.artifactInventory ?? role.items,
     ),
+    pearlSkillStorage: normalizePearlSkillStorage(role.pearlSkillStorage),
     enchantMap: isObject(role.enchantMap)
       ? cloneJson(role.enchantMap, "enchantMap")
       : {},
@@ -563,6 +608,8 @@ export function buildRestoreTarget(roleInput, name = "运行前配置") {
           Number(data?.skillId) || 0,
         ]),
       ),
+      artifactInventory: { ...(role.artifactInventory || {}) },
+      pearlSkillStorage: { ...(role.pearlSkillStorage || {}) },
       enchantMap: cloneJson(role.enchantMap || {}),
     },
   };
@@ -727,6 +774,26 @@ export function collectStateMismatches(roleInput, targetInput) {
           actual,
           expected: Number(wanted) || 0,
         });
+      }
+    }
+  }
+  if (target.internalRestore) {
+    for (const [field, actualMap, expectedMap] of [
+      ["artifactInventory", role.artifactInventory, f.artifactInventory],
+      ["pearlSkillStorage", role.pearlSkillStorage, f.pearlSkillStorage],
+    ]) {
+      const ids = new Set([
+        ...Object.keys(actualMap || {}),
+        ...Object.keys(expectedMap || {}),
+      ]);
+      for (const id of [...ids].sort(
+        (left, right) => Number(left) - Number(right),
+      )) {
+        const actual = Number(actualMap?.[id]) || 0;
+        const expected = Number(expectedMap?.[id]) || 0;
+        if (actual !== expected) {
+          mismatches.push({ field: `${field}.${id}`, actual, expected });
+        }
       }
     }
   }
